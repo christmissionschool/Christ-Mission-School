@@ -1,4 +1,6 @@
 node_modules/
+uploads/
+data/admin-users.json
 .env
 .env.*
 !.env.example
@@ -6,3 +8,13 @@ node_modules/
 Thumbs.db
 *.log
 npm-debug.log*
+
+# Admin data with personal details and local backups (never commit)
+_backups/
+data/careers.json
+data/payments.json
+data/career-resumes/
+
+# Private runtime data, keys & database JSONs (auto-seeded on server start — never commit)
+data/
+admin/dist/

@@ -1,0 +1,90 @@
+import React, { createContext, useCallback, useContext, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import type { ToastItem, ToastVariant } from '../types';
+
+interface ToastContextValue {
+  notify: (title: string, description?: string, variant?: ToastVariant) => void;
+}
+
+const ToastContext = createContext<ToastContextValue | null>(null);
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismiss = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback(
+    (title: string, description?: string, variant: ToastVariant = 'success') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, title, description, variant }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+    },
+    []
+  );
+
+  const iconMap: Record<ToastVariant, React.ReactNode> = {
+    success: <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />,
+    error: <XCircle className="h-5 w-5 text-rose-600 shrink-0" />,
+    warning: <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />,
+    info: <Info className="h-5 w-5 text-[#1E3A5F] shrink-0" />,
+  };
+
+  const borderMap: Record<ToastVariant, string> = {
+    success: 'border-l-emerald-500',
+    error: 'border-l-rose-500',
+    warning: 'border-l-amber-500',
+    info: 'border-l-[#1E3A5F]',
+  };
+
+  return (
+    <ToastContext.Provider value={{ notify }}>
+      {children}
+      <div
+        aria-live="polite"
+        className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+      >
+        <AnimatePresence>
+          {toasts.map((toast) => (
+            <motion.div
+              key={toast.id}
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 30, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              className={`pointer-events-auto flex items-start gap-3 rounded-xl bg-white p-3.5 shadow-lg border border-slate-200 border-l-4 ${borderMap[toast.variant]}`}
+            >
+              {iconMap[toast.variant]}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900">{toast.title}</p>
+                {toast.description && (
+                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
+                    {toast.description}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => dismiss(toast.id)}
+                className="text-slate-400 hover:text-slate-700 p-0.5 rounded"
+                aria-label="Dismiss notification"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export function useToast() {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error('useToast must be used within ToastProvider');
+  return ctx;
+}

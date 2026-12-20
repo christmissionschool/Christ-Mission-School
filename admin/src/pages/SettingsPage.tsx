@@ -1,0 +1,282 @@
+import { useEffect, useState } from 'react';
+import { Building2, ExternalLink, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
+import { settingsApi } from '../services/api';
+import type { SiteSettings } from '../types';
+import { useToast } from '../context/ToastContext';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
+
+const inputCls =
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#1E3A5F] focus:outline-none';
+
+function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[11px] font-semibold text-slate-600">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[10.5px] text-slate-400">{hint}</span>}
+    </label>
+  );
+}
+
+/** Super Admin: maintenance mode, school contact details, academic year, admissions banner, notifications, sections. */
+export function SettingsPage() {
+  const { notify } = useToast();
+  const [saved, setSaved] = useState<SiteSettings | null>(null);
+  const [draft, setDraft] = useState<SiteSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmMaintenance, setConfirmMaintenance] = useState(false);
+
+  useEffect(() => {
+    settingsApi
+      .get()
+      .then((s) => {
+        setSaved(s);
+        setDraft(s);
+      })
+      .catch((err) => notify('Could not load settings', err instanceof Error ? err.message : 'Please refresh.', 'error'));
+  }, [notify]);
+
+  if (!draft || !saved) {
+    return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading settings…</div>;
+  }
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+
+  async function save(next: SiteSettings, message: string) {
+    setSaving(true);
+    try {
+      const res = await settingsApi.save({
+        maintenance: next.maintenance,
+        school: next.school,
+        academicYear: next.academicYear,
+        admissionsBanner: next.admissionsBanner,
+        notificationEmail: next.notificationEmail,
+        sections: next.sections,
+      });
+      setSaved(res);
+      setDraft(res);
+      notify('Settings saved', message, 'success');
+    } catch (err) {
+      notify('Not saved', err instanceof Error ? err.message : 'Please check the values and try again.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
+  const maintenanceOn = saved.maintenance.enabled;
+
+  return (
+    <div className="space-y-5 max-w-5xl">
+      {/* Maintenance */}
+      <section
+        className={`rounded-2xl border p-5 ${maintenanceOn ? 'border-rose-300 bg-rose-50/70' : 'border-slate-200 bg-white'}`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className={`rounded-xl p-2.5 ${maintenanceOn ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+              <Power className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Maintenance mode is {maintenanceOn ? <span className="text-rose-700">ON</span> : 'off'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 max-w-xl">
+                While on, visitors see a short “back soon” notice instead of the public pages. The admin console keeps working, and you can still
+                preview the site while signed in.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> View site
+            </a>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                maintenanceOn
+                  ? save({ ...draft, maintenance: { ...draft.maintenance, enabled: false } }, 'The public website is live again.')
+                  : setConfirmMaintenance(true)
+              }
+              className={`rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+                maintenanceOn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
+              }`}
+            >
+              {maintenanceOn ? 'Turn off — bring site back' : 'Turn on maintenance mode'}
+            </button>
+          </div>
+        </div>
+        <div className="mt-4">
+          <Field label="Message visitors will see" hint="Keep it short; include a phone number for urgent admissions questions.">
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={draft.maintenance.message}
+              onChange={(e) => set('maintenance', { ...draft.maintenance, message: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* School details */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1E3A5F]">
+            <Building2 className="h-4 w-4 text-[#D4AF37]" /> School contact details
+          </div>
+          <p className="text-[11px] text-slate-500">Shown on the maintenance notice. Page text itself is edited in Web Control.</p>
+          <Field label="School name">
+            <input className={inputCls} value={draft.school.name} onChange={(e) => set('school', { ...draft.school, name: e.target.value })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Main phone">
+              <input className={inputCls} value={draft.school.phone} onChange={(e) => set('school', { ...draft.school, phone: e.target.value })} />
+            </Field>
+            <Field label="Second phone">
+              <input
+                className={inputCls}
+                value={draft.school.altPhone}
+                onChange={(e) => set('school', { ...draft.school, altPhone: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Email">
+            <input
+              type="email"
+              className={inputCls}
+              value={draft.school.email}
+              onChange={(e) => set('school', { ...draft.school, email: e.target.value })}
+            />
+          </Field>
+          <Field label="Address">
+            <input className={inputCls} value={draft.school.address} onChange={(e) => set('school', { ...draft.school, address: e.target.value })} />
+          </Field>
+          <Field label="Website">
+            <input className={inputCls} value={draft.school.website} onChange={(e) => set('school', { ...draft.school, website: e.target.value })} />
+          </Field>
+        </section>
+
+        {/* Admissions banner + year */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1E3A5F]">
+            <Megaphone className="h-4 w-4 text-[#D4AF37]" /> Admissions & academic year
+          </div>
+          <Field label="Current academic year" hint="Format: 2026–2027">
+            <input className={inputCls} value={draft.academicYear} onChange={(e) => set('academicYear', e.target.value)} />
+          </Field>
+          <Field
+            label="Online admissions"
+            hint="Closed stops new online applications. Waitlist accepts them but marks them for review."
+          >
+            <select
+              className={inputCls}
+              value={draft.admissionsBanner.status}
+              onChange={(e) =>
+                set('admissionsBanner', { ...draft.admissionsBanner, status: e.target.value as SiteSettings['admissionsBanner']['status'] })
+              }
+            >
+              <option value="Open">Open</option>
+              <option value="Waitlist">Waitlist only</option>
+              <option value="Closed">Closed</option>
+            </select>
+          </Field>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={draft.admissionsBanner.enabled}
+              onChange={(e) => set('admissionsBanner', { ...draft.admissionsBanner, enabled: e.target.checked })}
+            />
+            Apply this admissions setting and show the banner text
+          </label>
+          <Field label="Banner text">
+            <input
+              className={inputCls}
+              maxLength={200}
+              value={draft.admissionsBanner.text}
+              onChange={(e) => set('admissionsBanner', { ...draft.admissionsBanner, text: e.target.value })}
+            />
+          </Field>
+          <Field label="Notification email" hint="Stored for email alerts. Email sending is not set up on this server yet.">
+            <input
+              type="email"
+              className={inputCls}
+              value={draft.notificationEmail}
+              onChange={(e) => set('notificationEmail', e.target.value)}
+            />
+          </Field>
+        </section>
+      </div>
+
+      {/* Sections */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1E3A5F] mb-3">
+          <ToggleLeft className="h-4 w-4 text-[#D4AF37]" /> Website sections
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {(
+            [
+              ['homeNews', 'Latest news on the home page'],
+              ['lifeGallery', 'Life at CMS photo gallery'],
+            ] as Array<['homeNews' | 'lifeGallery', string]>
+          ).map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.sections[key]}
+                onChange={(e) => set('sections', { ...draft.sections, [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur">
+        <p className="text-[11px] text-slate-500">
+          {saved.updatedAt ? `Last saved ${new Date(saved.updatedAt).toLocaleString('en-IN')} by ${saved.updatedBy || 'Super Admin'}` : 'Default settings'}
+          {dirty && <span className="ml-2 font-semibold text-amber-700">· Unsaved changes</span>}
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => setDraft(saved)}
+            className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => save(draft, 'Changes are live on the website.')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5 text-[#D4AF37]" /> {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </div>
+
+      <ConfirmModal
+        open={confirmMaintenance}
+        title="Turn on maintenance mode?"
+        description="Visitors will see the maintenance message instead of the website until you turn it off. Admissions forms will not be reachable."
+        confirmLabel="Turn on"
+        destructive
+        busy={saving}
+        warningItems={['Parents will not be able to open the admission form or status page.']}
+        onCancel={() => setConfirmMaintenance(false)}
+        onConfirm={async () => {
+          await save({ ...draft, maintenance: { ...draft.maintenance, enabled: true } }, 'Visitors now see the maintenance notice.');
+          setConfirmMaintenance(false);
+        }}
+      />
+    </div>
+  );
+}

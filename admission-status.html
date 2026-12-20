@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Track Admission Application Status — Christ Mission School, Purnea</title>
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
+  <meta name="description" content="Track your child's live admission application status at Christ Mission School, Purnea using your Application ID and registered mobile number." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    :root {
+      --trk-navy: #1E3A5F;
+      --trk-navy-dark: #132744;
+      --trk-gold: #D4AF37;
+      --trk-bg: #F8FAFC;
+    }
+    body.page--tracker {
+      background: var(--trk-bg);
+      color: #0f172a;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      margin: 0;
+    }
+    .trk-hero {
+      background: linear-gradient(135deg, #1E3A5F 0%, #132744 100%);
+      color: #fff;
+      padding: 46px 0 64px;
+      border-bottom: 3px solid var(--trk-gold);
+    }
+    .trk-hero__inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .trk-hero__badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(212, 175, 55, 0.16);
+      border: 1px solid rgba(212, 175, 55, 0.45);
+      color: #F6DF8F;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .trk-hero__title {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: clamp(2rem, 4vw, 2.75rem);
+      font-weight: 700;
+      margin: 10px 0 6px;
+      line-height: 1.1;
+    }
+    .trk-hero__sub {
+      color: rgba(255, 255, 255, 0.8);
+      font-size: 14px;
+      max-width: 560px;
+      margin: 0;
+      line-height: 1.6;
+    }
+    .trk-main {
+      max-width: 960px;
+      margin: -34px auto 56px;
+      padding: 0 20px;
+    }
+    .trk-card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 18px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+      padding: 24px;
+      margin-bottom: 22px;
+    }
+    .trk-form {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 14px;
+      align-items: end;
+    }
+    @media (max-width: 720px) {
+      .trk-form {
+        grid-template-columns: 1fr;
+      }
+    }
+    .trk-field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 6px;
+    }
+    .trk-field input {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 14px;
+      color: #0f172a;
+      background: #f8fafc;
+      outline: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .trk-field input:focus {
+      border-color: var(--trk-navy);
+      background: #fff;
+    }
+    .trk-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 22px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .trk-btn--navy {
+      background: var(--trk-navy);
+      color: #fff;
+    }
+    .trk-btn--navy:hover {
+      background: var(--trk-navy-dark);
+    }
+    .trk-btn--emerald {
+      background: #047857;
+      color: #fff;
+    }
+    .trk-btn--emerald:hover {
+      background: #065f46;
+    }
+    .trk-btn--outline {
+      background: #fff;
+      color: var(--trk-navy);
+      border: 1.5px solid #cbd5e1;
+    }
+    .trk-btn--outline:hover {
+      border-color: var(--trk-navy);
+      background: #f8fafc;
+    }
+    .trk-alert {
+      border-radius: 14px;
+      padding: 14px 18px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .trk-alert--success {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+    }
+    .trk-alert--error {
+      background: #fff1f2;
+      border: 1px solid #fecdd3;
+      color: #be123c;
+    }
+    .trk-alert--warn {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+    .trk-summary-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+    }
+    .trk-student-head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .trk-photo {
+      width: 78px;
+      height: 100px;
+      border-radius: 12px;
+      object-fit: cover;
+      border: 2px solid var(--trk-gold);
+      background: #f1f5f9;
+      flex-shrink: 0;
+    }
+    .trk-photo-fallback {
+      width: 78px;
+      height: 100px;
+      border-radius: 12px;
+      border: 2px solid rgba(212, 175, 55, 0.55);
+      background: var(--trk-navy);
+      color: #F6DF8F;
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: 28px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .trk-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border: 1px solid transparent;
+    }
+    .trk-pill--navy { background: rgba(30,58,95,0.09); color: var(--trk-navy); border-color: rgba(30,58,95,0.2); font-family: monospace; }
+    .trk-pill--paid { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+    .trk-pill--pending { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+    .trk-pill--free { background: #f0f9ff; color: #0369a1; border-color: #bae6fd; }
+    .trk-pill--rejected { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+
+    /* Visual 4-stage timeline */
+    .trk-timeline {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      position: relative;
+      margin: 26px 0;
+    }
+    @media (max-width: 680px) {
+      .trk-timeline {
+        grid-template-columns: 1fr;
+      }
+    }
+    .trk-step {
+      position: relative;
+      border-radius: 14px;
+      border: 1.5px solid #e2e8f0;
+      background: #f8fafc;
+      padding: 16px 14px;
+      text-align: center;
+      transition: all 0.2s;
+    }
+    .trk-step.is-done {
+      border-color: #6ee7b7;
+      background: #ecfdf5;
+    }
+    .trk-step.is-active {
+      border-color: var(--trk-navy);
+      background: #fff;
+      box-shadow: 0 8px 20px rgba(30, 58, 95, 0.1);
+    }
+    .trk-step.is-rejected {
+      border-color: #fda4af;
+      background: #fff1f2;
+    }
+    .trk-step__dot {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      margin: 0 auto 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      background: #e2e8f0;
+      color: #64748b;
+    }
+    .trk-step.is-done .trk-step__dot {
+      background: #059669;
+      color: #fff;
+    }
+    .trk-step.is-active .trk-step__dot {
+      background: var(--trk-navy);
+      color: #F6DF8F;
+      box-shadow: 0 0 0 4px rgba(30, 58, 95, 0.14);
+    }
+    .trk-step.is-rejected .trk-step__dot {
+      background: #e11d48;
+      color: #fff;
+    }
+    .trk-step__title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f172a;
+      margin: 0;
+    }
+    .trk-step__desc {
+      font-size: 11.5px;
+      color: #64748b;
+      margin: 4px 0 0;
+      line-height: 1.4;
+    }
+
+    .trk-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+    .trk-meta-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 13px 15px;
+      background: #f8fafc;
+    }
+    .trk-meta-box__label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+    .trk-meta-box__val {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #0f172a;
+    }
+    .trk-interview-card {
+      margin-top: 18px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(212, 175, 55, 0.65);
+      background: #FDF8E7;
+      padding: 16px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .trk-actions-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid #e2e8f0;
+    }
+    @media print {
+      .site-header, .trk-lookup-card, .trk-actions-bar, .no-print, footer {
+        display: none !important;
+      }
+      body.page--tracker { background: #fff !important; }
+      .trk-hero { padding: 18px 0; }
+      .trk-main { margin: 12px auto; }
+      .trk-card { box-shadow: none; border: 1.5px solid #1E3A5F; }
+    }
+  </style>
+</head>
+<body class="page--tracker">
+  <!-- Site Header -->
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <div class="header-cluster">
+        <a href="index.html" class="brand" aria-label="Christ Mission School Home">
+          <span class="brand__logo" aria-hidden="true">
+            <img src="assets/cms-logo.png" alt="" width="120" height="120" decoding="async" />
+          </span>
+          <span class="brand__text">
+            <span class="brand__name">
+              <span>CHRIST</span>
+              <span>MISSION SCHOOL</span>
+            </span>
+            <span class="brand__sub">Purnea, Bihar</span>
+          </span>
+        </a>
+        <nav class="nav" id="primaryNav" aria-label="Primary">
+          <ul class="nav__list">
+            <li><a href="index.html" class="nav__link">Home</a></li>
+            <li><a href="about-us.html" class="nav__link">About Us</a></li>
+            <li><a href="admissions.html" class="nav__link is-active">Admissions</a></li>
+            <li><a href="academics.html" class="nav__link">Academics</a></li>
+            <li><a href="life-at-cms.html" class="nav__link">Life at CMS</a></li>
+            <li><a href="index.html#contact" class="nav__link">Contact Us</a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="header-ctas">
+        <a href="admissions.html" class="btn btn--gold btn--cta-header">APPLY FOR ADMISSION</a>
+      </div>
+      <button class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="primaryNav">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Hero Banner -->
+  <section class="trk-hero">
+    <div class="trk-hero__inner">
+      <div>
+        <span class="trk-hero__badge">Parent Admissions Portal · Live Tracking</span>
+        <h1 class="trk-hero__title">Application Status &amp; Confirmation Slip</h1>
+        <p class="trk-hero__sub">
+          Enter your Application ID and registered mobile number to check your child's live admission progress, interview schedule, and download your official confirmation receipt.
+        </p>
+      </div>
+      <div class="no-print" style="text-align:right;font-size:12.5px;color:rgba(255,255,255,0.85);">
+        <div style="font-weight:700;color:#F6DF8F;">Admissions Helpline</div>
+        <div style="margin-top:3px;">+91 77829 54214 · +91 87893 82907</div>
+        <div style="margin-top:2px;opacity:.8;">Mon–Sat, 8:30 AM – 2:00 PM</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="trk-main">
+    <!-- Celebration Banner (shown right after Free Submit or Paid Checkout) -->
+    <div id="trkCelebrationBanner" class="trk-alert trk-alert--success" hidden>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style="flex-shrink:0;margin-top:2px;">
+        <circle cx="12" cy="12" r="10" stroke="#059669" stroke-width="2" fill="#d1fae5"/>
+        <path d="M8 12.5l2.5 2.5L16 9.5" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <strong id="trkBannerTitle" style="font-size:15px;display:block;margin-bottom:2px;">Application Submitted Successfully!</strong>
+        <span id="trkBannerText">Your application has been saved by Christ Mission School, Purnea. Please keep your Application ID for tracking and campus interaction.</span>
+      </div>
+    </div>
+
+    <!-- Lookup Form Card -->
+    <section class="trk-card trk-lookup-card">
+      <form id="trackerForm" class="trk-form" novalidate>
+        <div class="trk-field">
+          <label for="trkAppId">Application ID *</label>
+          <input
+            type="text"
+            id="trkAppId"
+            name="applicationId"
+            placeholder="e.g. CMS-2026-1001"
+            required
+            autocomplete="off"
+          />
+        </div>
+        <div class="trk-field">
+          <label for="trkPhone">Registered Mobile Number *</label>
+          <input
+            type="tel"
+            id="trkPhone"
+            name="phone"
+            placeholder="e.g. 9876543210"
+            required
+            autocomplete="tel"
+          />
+        </div>
+        <button type="submit" id="trkSubmitBtn" class="trk-btn trk-btn--navy">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          Track Status
+        </button>
+      </form>
+      <p style="margin:12px 0 0;font-size:12px;color:#64748b;">
+        Need your Application ID? Check the confirmation message or call the Admissions Desk at <strong>+91 77829 54214</strong>.
+      </p>
+      <div id="trkErrorBox" class="trk-alert trk-alert--error" style="margin-top:14px;margin-bottom:0;" hidden></div>
+    </section>
+
+    <!-- Live Status Result Card -->
+    <section id="trkResultCard" class="trk-card" hidden>
+      <div class="trk-summary-top">
+        <div class="trk-student-head">
+          <div id="trkPhotoSlot"></div>
+          <div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+              <span class="trk-pill trk-pill--navy" id="resAppId">—</span>
+              <span class="trk-pill" id="resPaymentBadge">—</span>
+              <span class="trk-pill" id="resStatusBadge">—</span>
+            </div>
+            <h2 id="resStudentName" style="font-family:'Cormorant Garamond',Georgia,serif;font-size:28px;font-weight:700;color:#1E3A5F;margin:8px 0 3px;line-height:1.15;">—</h2>
+            <p id="resSubLine" style="margin:0;font-size:13px;color:#475569;">—</p>
+          </div>
+        </div>
+        <div style="text-align:right;font-size:12.5px;color:#475569;">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;color:#64748b;">Academic Session</div>
+          <div id="resSessionYear" style="font-size:16px;font-weight:800;color:#1E3A5F;margin-top:2px;">2026–2027</div>
+          <div id="resSubmittedAt" style="font-size:11.5px;margin-top:4px;">—</div>
+        </div>
+      </div>
+
+      <!-- Pending Payment Callout (if draft hasn't paid yet) -->
+      <div id="trkPayPendingAlert" class="trk-alert trk-alert--warn" hidden>
+        <div style="flex:1;">
+          <strong>Application Fee Payment Pending</strong>
+          <div style="margin-top:3px;">Your application draft is saved. Please complete the application fee payment to move your file into review.</div>
+        </div>
+        <a id="trkCompletePayLink" href="payment.html" class="trk-btn trk-btn--emerald no-print" style="padding:9px 16px;font-size:12.5px;white-space:nowrap;">
+          Complete Payment →
+        </a>
+      </div>
+
+      <!-- Visual 4-Stage Timeline -->
+      <div>
+        <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:#1E3A5F;">
+          Live Admission Progress Timeline
+        </div>
+        <div class="trk-timeline" id="trkTimeline"></div>
+      </div>
+
+      <!-- Interview Schedule Card (if scheduled) -->
+      <div id="trkInterviewCard" class="trk-interview-card" hidden>
+        <div>
+          <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:#92400e;">
+            Scheduled Family Interaction / Interview
+          </div>
+          <div id="resInterviewWhen" style="font-size:16px;font-weight:800;color:#1E3A5F;margin-top:3px;">—</div>
+          <div id="resInterviewWhere" style="font-size:12.5px;color:#475569;margin-top:2px;">—</div>
+        </div>
+        <div style="font-size:12px;color:#78350f;background:#fff;border:1px solid rgba(212,175,55,0.45);border-radius:10px;padding:8px 12px;">
+          Please bring original Birth Certificate &amp; 2 passport photos.
+        </div>
+      </div>
+
+      <!-- Details & Receipt Summary -->
+      <div class="trk-meta-grid">
+        <div class="trk-meta-box">
+          <div class="trk-meta-box__label">Parent / Guardian</div>
+          <div class="trk-meta-box__val" id="resParentName">—</div>
+        </div>
+        <div class="trk-meta-box">
+          <div class="trk-meta-box__label">Registered Mobile</div>
+          <div class="trk-meta-box__val" id="resPhone">—</div>
+        </div>
+        <div class="trk-meta-box">
+          <div class="trk-meta-box__label">Application Fee Status</div>
+          <div class="trk-meta-box__val" id="resFeeDetail">—</div>
+        </div>
+        <div class="trk-meta-box">
+          <div class="trk-meta-box__label">Transaction / Reference ID</div>
+          <div class="trk-meta-box__val" id="resTxnRef" style="font-family:monospace;">—</div>
+        </div>
+      </div>
+
+      <!-- Bottom Actions -->
+      <div class="trk-actions-bar no-print">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;">
+          <button type="button" id="trkDownloadSlipBtn" class="trk-btn trk-btn--navy">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="6" y="14" width="12" height="8" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+            Download / Print Confirmation Slip
+          </button>
+          <a href="admissions.html" class="trk-btn trk-btn--outline">New Application</a>
+        </div>
+        <a href="index.html" style="font-size:13px;font-weight:600;color:#1E3A5F;text-decoration:none;">
+          ← Return to School Website
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="pay-footer">
+    <div class="container pay-footer__inner">
+      <p>&copy; <span data-year>2026</span> Christ Mission School, India Mission Campus, Mirganj, Purnea, Bihar – 854304.</p>
+      <p><a href="admissions.html">Admissions</a> · <a href="/admin">Admin Portal</a></p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var form = document.getElementById('trackerForm');
+      var appInput = document.getElementById('trkAppId');
+      var phoneInput = document.getElementById('trkPhone');
+      var submitBtn = document.getElementById('trkSubmitBtn');
+      var errorBox = document.getElementById('trkErrorBox');
+      var resultCard = document.getElementById('trkResultCard');
+      var celebration = document.getElementById('trkCelebrationBanner');
+      var lastLoadedRecord = null;
+
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function fmtDate(iso) {
+        if (!iso) return '—';
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      }
+
+      function renderTimeline(rec) {
+        var st = rec.status || 'New Enquiry';
+        var isRejected = st === 'Rejected';
+        var isConfirmed = st === 'Confirmed / Enrolled' || st === 'Approved';
+        var isInterview = st === 'Interview Scheduled' || isConfirmed;
+        var isReview = st === 'Contacted' || st === 'Under Review' || isInterview || isRejected;
+
+        var steps = [
+          {
+            num: '1',
+            title: 'Application Submitted',
+            desc: rec.submissionState || 'Recorded in Admissions Desk',
+            state: 'done',
+          },
+          {
+            num: '2',
+            title: 'Under Review',
+            desc: isReview ? 'Screening documents & eligibility' : 'Queued for officer verification',
+            state: isInterview || isConfirmed ? 'done' : isReview ? 'active' : 'upcoming',
+          },
+          {
+            num: '3',
+            title: 'Family Interview',
+            desc: rec.interview && rec.interview.date
+              ? rec.interview.date + ' · ' + (rec.interview.time || '')
+              : isInterview ? 'Interaction slot scheduled' : 'Awaiting schedule',
+            state: isConfirmed ? 'done' : isInterview ? 'active' : 'upcoming',
+          },
+          {
+            num: '4',
+            title: isRejected ? 'Application Closed' : 'Admission Confirmed',
+            desc: isConfirmed
+              ? 'Seat confirmed! Welcome to CMS.'
+              : isRejected
+                ? 'Contact office for waitlist options'
+                : 'Final seat allotment & enrollment',
+            state: isConfirmed ? 'done' : isRejected ? 'rejected' : 'upcoming',
+          },
+        ];
+
+        document.getElementById('trkTimeline').innerHTML = steps
+          .map(function (s) {
+            var cls =
+              s.state === 'done'
+                ? 'trk-step is-done'
+                : s.state === 'active'
+                  ? 'trk-step is-active'
+                  : s.state === 'rejected'
+                    ? 'trk-step is-rejected'
+                    : 'trk-step';
+            var icon = s.state === 'done' ? '✓' : s.state === 'rejected' ? '!' : s.num;
+            return (
+              '<div class="' + cls + '">' +
+                '<div class="trk-step__dot">' + icon + '</div>' +
+                '<p class="trk-step__title">' + esc(s.title) + '</p>' +
+                '<p class="trk-step__desc">' + esc(s.desc) + '</p>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
+
+      function renderResult(rec) {
+        lastLoadedRecord = rec;
+        errorBox.hidden = true;
+        resultCard.hidden = false;
+
+        document.getElementById('resAppId').textContent = rec.id;
+        document.getElementById('resStudentName').textContent = rec.student.fullName;
+        document.getElementById('resSubLine').textContent =
+          'Applying for ' + rec.student.classApplying +
+          (rec.student.dob ? ' · DOB ' + rec.student.dob : '') +
+          (rec.student.gender ? ' · ' + rec.student.gender : '');
+        document.getElementById('resSessionYear').textContent = rec.sessionYear || '2026–2027';
+        document.getElementById('resSubmittedAt').textContent = 'Submitted ' + fmtDate(rec.submittedAt);
+
+        // Student Passport Photo or Initials
+        var photoSlot = document.getElementById('trkPhotoSlot');
+        if (rec.student.photoUrl) {
+          photoSlot.innerHTML =
+            '<img src="' + esc(rec.student.photoUrl) + '" alt="' + esc(rec.student.fullName) + '" class="trk-photo" />';
+        } else {
+          var initials = String(rec.student.fullName || 'S')
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map(function (w) { return w[0] || ''; })
+            .join('')
+            .toUpperCase();
+          photoSlot.innerHTML = '<div class="trk-photo-fallback">' + esc(initials) + '</div>';
+        }
+
+        // Payment Badge
+        var payBadge = document.getElementById('resPaymentBadge');
+        var payPendingAlert = document.getElementById('trkPayPendingAlert');
+        if (rec.payment.status === 'Free') {
+          payBadge.className = 'trk-pill trk-pill--free';
+          payBadge.textContent = 'Fee Disabled / Free';
+          document.getElementById('resFeeDetail').textContent = 'No Fee Required (₹0)';
+          document.getElementById('resTxnRef').textContent = rec.payment.reference || 'FEE-WAIVED';
+          payPendingAlert.hidden = true;
+        } else if (rec.payment.status === 'Paid') {
+          payBadge.className = 'trk-pill trk-pill--paid';
+          payBadge.textContent = 'Paid · ₹' + rec.payment.amount;
+          document.getElementById('resFeeDetail').textContent =
+            '₹' + rec.payment.amount + ' Paid via ' + (rec.payment.method || 'Online');
+          document.getElementById('resTxnRef').textContent = rec.payment.reference || '—';
+          payPendingAlert.hidden = true;
+        } else {
+          payBadge.className = 'trk-pill trk-pill--pending';
+          payBadge.textContent = 'Payment Pending · ₹' + rec.payment.amount;
+          document.getElementById('resFeeDetail').textContent =
+            '₹' + rec.payment.amount + ' (Payment Pending)';
+          document.getElementById('resTxnRef').textContent = 'Awaiting Checkout';
+          payPendingAlert.hidden = false;
+          document.getElementById('trkCompletePayLink').href =
+            'payment.html?appId=' + encodeURIComponent(rec.id);
+        }
+
+        // Status Badge
+        var stBadge = document.getElementById('resStatusBadge');
+        stBadge.textContent = rec.status;
+        stBadge.className =
+          rec.status === 'Confirmed / Enrolled' || rec.status === 'Approved'
+            ? 'trk-pill trk-pill--paid'
+            : rec.status === 'Rejected'
+              ? 'trk-pill trk-pill--rejected'
+              : 'trk-pill trk-pill--navy';
+
+        document.getElementById('resParentName').textContent =
+          rec.parent.fatherName || rec.parent.motherName || '—';
+        document.getElementById('resPhone').textContent = rec.parent.maskedPhone || '—';
+
+        // Interview Card
+        var intCard = document.getElementById('trkInterviewCard');
+        if (rec.interview && rec.interview.date) {
+          intCard.hidden = false;
+          document.getElementById('resInterviewWhen').textContent =
+            rec.interview.date + ' at ' + (rec.interview.time || '10:00 AM');
+          document.getElementById('resInterviewWhere').textContent =
+            (rec.interview.location || 'Principal Office, Christ Mission School') +
+            (rec.interview.interviewer ? ' · Interviewer: ' + rec.interview.interviewer : '');
+        } else {
+          intCard.hidden = true;
+        }
+
+        renderTimeline(rec);
+      }
+
+      function runLookup(appId, phone) {
+        errorBox.hidden = true;
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Checking…';
+
+        fetch('/api/public/admission-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ applicationId: appId, phone: phone }),
+        })
+          .then(function (r) {
+            return r.json().then(function (data) {
+              return { ok: r.ok, data: data };
+            });
+          })
+          .then(function (res) {
+            if (!res.ok || !res.data || !res.data.success) {
+              resultCard.hidden = true;
+              errorBox.textContent =
+                (res.data && res.data.message) ||
+                'Could not locate an application with those details.';
+              errorBox.hidden = false;
+              return;
+            }
+            renderResult(res.data.data);
+          })
+          .catch(function () {
+            resultCard.hidden = true;
+            errorBox.textContent = 'Unable to connect to the Admissions Server. Please try again shortly.';
+            errorBox.hidden = false;
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Track Status';
+          });
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var idVal = (appInput.value || '').trim();
+        var phVal = (phoneInput.value || '').trim();
+        if (!idVal || !phVal) {
+          errorBox.textContent = 'Please enter both your Application ID and Registered Mobile Number.';
+          errorBox.hidden = false;
+          return;
+        }
+        runLookup(idVal, phVal);
+      });
+
+      // Print / Download Official Confirmation Slip
+      document.getElementById('trkDownloadSlipBtn').addEventListener('click', function () {
+        if (!lastLoadedRecord) return;
+        var rec = lastLoadedRecord;
+        var win = window.open('', '_blank', 'width=840,height=920');
+        if (!win) {
+          window.print();
+          return;
+        }
+        var photoHtml = rec.student.photoUrl
+          ? '<img src="' + esc(rec.student.photoUrl) + '" style="width:110px;height:142px;object-fit:cover;border-radius:10px;border:2px solid #1E3A5F;" />'
+          : '<div style="width:110px;height:142px;border:2px dashed #94a3b8;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748b;">Paste Photo</div>';
+        var feeStr =
+          rec.payment.status === 'Free'
+            ? 'No Fee Required (Fee Disabled)'
+            : rec.payment.status === 'Paid'
+              ? '₹' + rec.payment.amount + ' PAID via ' + (rec.payment.method || 'Online') + ' (Ref: ' + (rec.payment.reference || '—') + ')'
+              : '₹' + rec.payment.amount + ' (Payment Pending)';
+        var intHtml =
+          rec.interview && rec.interview.date
+            ? '<div style="margin-top:16px;padding:12px 16px;border-radius:10px;background:#FDF8E7;border:1px solid #D4AF37;"><strong>Scheduled Interview / Interaction:</strong> ' +
+              esc(rec.interview.date) + ' at ' + esc(rec.interview.time || '') + ' · ' + esc(rec.interview.location || 'School Campus') + '</div>'
+            : '';
+
+        win.document.write(
+          '<!doctype html><html><head><title>Confirmation Slip — ' + esc(rec.id) + '</title>' +
+          '<style>body{font-family:Inter,Arial,sans-serif;color:#0f172a;margin:0;padding:28px;background:#fff;}' +
+          '.sheet{max-width:740px;margin:0 auto;border:2px solid #1E3A5F;border-radius:14px;overflow:hidden;}' +
+          '.head{background:#1E3A5F;color:#fff;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;}' +
+          '.body{padding:24px;}.top{display:flex;justify-content:space-between;gap:20px;border-bottom:1px solid #e2e8f0;padding-bottom:16px;}' +
+          '.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 24px;margin-top:16px;font-size:13px;}' +
+          '.lbl{font-size:10.5px;color:#64748b;text-transform:uppercase;letter-spacing:.06em;font-weight:700;}' +
+          '.val{font-weight:600;color:#0f172a;margin-top:3px;}' +
+          '.foot{display:flex;justify-content:space-between;margin-top:42px;padding-top:14px;border-top:1px dashed #cbd5e1;font-size:12px;color:#475569;}' +
+          '@media print{.no-print{display:none;}body{padding:0;}}</style></head><body>' +
+          '<div class="sheet"><div class="head"><div style="display:flex;align-items:center;gap:12px;">' +
+          '<img src="/assets/cms-logo.png" style="width:52px;height:52px;background:#fff;border-radius:10px;padding:4px;" />' +
+          '<div><div style="font-size:20px;font-weight:700;">CHRIST MISSION SCHOOL</div>' +
+          '<div style="font-size:12px;color:#F6DF8F;">India Mission Campus, Mirganj, Purnea, Bihar – 854304</div></div></div>' +
+          '<div style="text-align:right;"><div style="font-size:10.5px;color:#F6DF8F;text-transform:uppercase;letter-spacing:.08em;">Admission Confirmation Slip</div>' +
+          '<div style="font-family:monospace;font-size:16px;font-weight:700;">' + esc(rec.id) + '</div></div></div>' +
+          '<div class="body"><div class="top"><div>' +
+          '<div class="lbl">Applicant Name</div>' +
+          '<div style="font-size:22px;font-weight:700;color:#1E3A5F;margin-top:3px;">' + esc(rec.student.fullName) + '</div>' +
+          '<div style="margin-top:8px;font-size:13px;">Grade: <strong>' + esc(rec.student.classApplying) + '</strong> &nbsp;|&nbsp; Session: <strong>' + esc(rec.sessionYear) + '</strong></div>' +
+          '<div style="margin-top:6px;font-size:12.5px;">Current Status: <strong>' + esc(rec.status) + '</strong> (' + esc(rec.submissionState) + ')</div>' +
+          '</div>' + photoHtml + '</div>' +
+          '<div class="grid">' +
+          '<div><div class="lbl">Father / Guardian</div><div class="val">' + esc(rec.parent.fatherName || '—') + '</div></div>' +
+          '<div><div class="lbl">Mother</div><div class="val">' + esc(rec.parent.motherName || '—') + '</div></div>' +
+          '<div><div class="lbl">Registered Mobile</div><div class="val">' + esc(rec.parent.maskedPhone) + '</div></div>' +
+          '<div><div class="lbl">Submitted On</div><div class="val">' + esc(fmtDate(rec.submittedAt)) + '</div></div>' +
+          '<div style="grid-column:1 / -1;"><div class="lbl">Fee &amp; Receipt Status</div><div class="val">' + esc(feeStr) + '</div></div>' +
+          '</div>' + intHtml +
+          '<div class="foot"><div>Track live online: /admission-status</div><div>Admissions Helpline: +91 77829 54214</div></div>' +
+          '</div></div>' +
+          '<div class="no-print" style="text-align:center;margin-top:18px;">' +
+          '<button onclick="window.print()" style="background:#1E3A5F;color:#fff;border:0;padding:10px 22px;border-radius:10px;font-weight:700;cursor:pointer;">Print / Save as PDF</button>' +
+          '</div></body></html>'
+        );
+        win.document.close();
+      });
+
+      // Auto-hydrate if arriving from Admissions Form or Payment Checkout
+      var params = new URLSearchParams(window.location.search);
+      var qId = (params.get('id') || '').trim();
+      var qPhone = (params.get('phone') || '').trim();
+      var qSubmitted = (params.get('submitted') || '').trim();
+
+      var latestReceipt = null;
+      try {
+        var raw = sessionStorage.getItem('cms_latest_receipt');
+        if (raw) latestReceipt = JSON.parse(raw);
+      } catch (e) {}
+
+      if (qSubmitted === 'free' || qSubmitted === 'paid') {
+        celebration.hidden = false;
+        if (qSubmitted === 'free') {
+          document.getElementById('trkBannerTitle').textContent =
+            (latestReceipt && latestReceipt.confirmationTitle) ||
+            'Application Submitted Successfully (No Fee Required)!';
+          document.getElementById('trkBannerText').textContent =
+            (latestReceipt && latestReceipt.confirmationMessage) ||
+            'Your admission application has been received without any fee. Download your confirmation slip below and track live progress anytime.';
+        } else {
+          document.getElementById('trkBannerTitle').textContent =
+            'Payment Verified & Application Submitted!';
+          document.getElementById('trkBannerText').textContent =
+            'Thank you! Your application fee payment has been confirmed and your file is now with the Christ Mission School Admissions Desk.';
+        }
+      }
+
+      if (qId && qPhone) {
+        appInput.value = qId;
+        phoneInput.value = qPhone;
+        runLookup(qId, qPhone);
+      } else if (qId) {
+        appInput.value = qId;
+      }
+    })();
+  </script>
+  <script src="script.js" defer></script>
+</body>
+</html>

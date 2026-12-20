@@ -469,12 +469,14 @@
   }
 
   /* ============================================================
-     PAYMENT PAGE
+     PAYMENT PAGE (Dynamic Fee, Super Admin Gateways, Draft -> Paid)
      ============================================================ */
   const payMethods = document.getElementById("payMethods");
   if (payMethods) {
     const empty = document.getElementById("payEmpty");
     const grid = document.querySelector(".pay-grid");
+    const urlParams = new URLSearchParams(window.location.search);
+    const queryAppId = (urlParams.get("appId") || "").trim();
     const rawPending = sessionStorage.getItem("cms_pending_submission");
     let pending = null;
     try {
@@ -486,43 +488,97 @@
       payMethods.closest(".pay-card") ||
       payMethods.parentElement;
     let activeMethod = "UPI";
-    payMethods.addEventListener("click", function (e) {
-      const btn = e.target.closest(".pay-method");
-      if (!btn) return;
-      activeMethod = btn.getAttribute("data-method");
+
+    function selectMethodTab(methodName) {
+      activeMethod = methodName;
       payMethods.querySelectorAll(".pay-method").forEach(function (b) {
-        const on = b === btn;
+        const on = b.getAttribute("data-method") === methodName;
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-selected", String(on));
       });
       payMethodsRoot.querySelectorAll(".pay-panel").forEach(function (p) {
         p.classList.toggle("is-active", p.getAttribute("data-panel") === activeMethod);
       });
+    }
+
+    payMethods.addEventListener("click", function (e) {
+      const btn = e.target.closest(".pay-method");
+      if (!btn || btn.style.display === "none") return;
+      selectMethodTab(btn.getAttribute("data-method"));
     });
 
-    if (!pending) {
-      if (grid) grid.style.display = "none";
-      if (empty) empty.hidden = false;
-    } else {
+    function initCheckoutUI(record, gatewayConfig) {
+      if (!record) {
+        if (grid) grid.style.display = "none";
+        if (empty) empty.hidden = false;
+        return;
+      }
+      if (grid) grid.style.display = "";
+      if (empty) empty.hidden = true;
+
+      const feeAmount = Number((record.payment && record.payment.amount) || (gatewayConfig && gatewayConfig.defaultFeeAmount) || 150);
       const set = function (id, val) {
         const el = document.getElementById(id);
         if (el) el.textContent = val || "—";
       };
-      set("sumName", pending.student && pending.student.fullName);
-      set("sumClass", pending.student && pending.student.classApplying);
-      set(
-        "sumParent",
-        (pending.father && pending.father.name) ||
-          (pending.declaration && pending.declaration.name) ||
-          (pending.mother && pending.mother.name)
-      );
-      set(
-        "sumPhone",
-        (pending.father && pending.father.mobile) ||
-          (pending.mother && pending.mother.mobile) ||
-          (pending.student && pending.student.mobile)
-      );
-      set("sumId", pending.id);
+
+      const parentName =
+        (record.parent && record.parent.fatherName) ||
+        (record.father && record.father.name) ||
+        (record.declaration && record.declaration.name) ||
+        (record.parent && record.parent.motherName) ||
+        (record.mother && record.mother.name);
+      const parentPhone =
+        (record.parent && record.parent.phone) ||
+        (record.father && record.father.mobile) ||
+        (record.mother && record.mother.mobile) ||
+        (record.student && record.student.mobile) ||
+        "";
+
+      set("sumName", record.student && record.student.fullName);
+      set("sumClass", record.student && record.student.classApplying);
+      set("sumParent", parentName);
+      set("sumPhone", parentPhone);
+      set("sumId", record.id);
+      set("payFeeLineAmt", "₹" + feeAmount.toFixed(2));
+      set("payTotalAmt", "₹" + feeAmount.toFixed(2));
+      set("recAmountPaid", "₹" + feeAmount.toFixed(2));
+
+      if (gatewayConfig && gatewayConfig.paymentInstructions) {
+        set("payFootNote", gatewayConfig.paymentInstructions);
+      }
+      if (gatewayConfig && gatewayConfig.upiId) {
+        set("schoolUpiDisplay", gatewayConfig.upiId);
+      }
+
+      // Dynamically show/hide payment methods per Super Admin's gateway configuration
+      const allowedGroups = (gatewayConfig && gatewayConfig.paymentMethods) || {
+        upi: true,
+        qr: true,
+        razorpay: true,
+        manualOffline: true,
+      };
+      let firstVisibleMethod = null;
+      payMethods.querySelectorAll(".pay-method").forEach(function (btn) {
+        const grp = btn.getAttribute("data-gateway-group");
+        const visible = !grp || allowedGroups[grp] !== false;
+        btn.style.display = visible ? "" : "none";
+        if (visible && !firstVisibleMethod) {
+          firstVisibleMethod = btn.getAttribute("data-method");
+        }
+      });
+      if (firstVisibleMethod) {
+        selectMethodTab(firstVisibleMethod);
+      }
+
+      const payNow = document.getElementById("payNowBtn");
+      if (payNow) {
+        payNow.innerHTML =
+          '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+            '<rect x="3" y="6" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/>' +
+            '<path d="M3 10h18" stroke="currentColor" stroke-width="1.8"/>' +
+          "</svg> PAY ₹" + feeAmount + " NOW";
+      }
 
       // Card number formatting
       const cardNum = document.getElementById("card_number");
@@ -548,6 +604,10 @@
             alert("Please enter a valid UPI ID (e.g. name@okhdfcbank).");
             return false;
           }
+        } else if (activeMethod === "UPI QR") {
+          return true;
+        } else if (activeMethod === "Manual Offline") {
+          return true;
         } else if (activeMethod === "Card") {
           const num = (document.getElementById("card_number").value || "").replace(/\s+/g, "");
           const name = (document.getElementById("card_name").value || "").trim();
@@ -572,8 +632,6 @@
         return true;
       }
 
-      // Pay now
-      const payNow = document.getElementById("payNowBtn");
       const processing = document.getElementById("payProcessing");
       const success = document.getElementById("paySuccess");
 
@@ -582,39 +640,109 @@
         processing.hidden = false;
 
         setTimeout(function () {
-          const ref = "TXN" + Date.now().toString().slice(-10) + Math.floor(Math.random() * 90 + 10);
-          pending.payment.status = "Paid";
-          pending.payment.method = activeMethod;
-          pending.payment.reference = ref;
-          pending.payment.paidAt = new Date().toISOString();
+          const customUtr =
+            activeMethod === "UPI QR"
+              ? ((document.getElementById("qr_utr") && document.getElementById("qr_utr").value) || "").trim()
+              : activeMethod === "Manual Offline"
+                ? ((document.getElementById("offline_receipt") && document.getElementById("offline_receipt").value) || "").trim()
+                : "";
+          const ref = customUtr || ("TXN" + Date.now().toString().slice(-10) + Math.floor(Math.random() * 90 + 10));
+          const paidAt = new Date().toISOString();
 
-          const list = loadAll();
-          list.unshift(pending);
-          saveAll(list);
-          sessionStorage.removeItem("cms_pending_submission");
+          record.payment = record.payment || { amount: feeAmount, currency: "INR" };
+          record.payment.amount = feeAmount;
+          record.payment.status = "Paid";
+          record.payment.method = activeMethod;
+          record.payment.reference = ref;
+          record.payment.paidAt = paidAt;
+          record.submissionState = "Submitted (Paid)";
 
-          processing.hidden = true;
-          document.getElementById("recRef").textContent = ref;
-          document.getElementById("recMethod").textContent = activeMethod;
-          document.getElementById("recAppId").textContent = pending.id;
-          document.getElementById("recTime").textContent = fmtDate(pending.payment.paidAt);
-          success.hidden = false;
-        }, 1600);
+          const finalizeRequest = fetch(
+            "/api/public/admissions/" + encodeURIComponent(record.id) + "/complete-payment",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ method: activeMethod, reference: ref, amount: feeAmount }),
+            }
+          ).then(function (r) {
+            if (r.ok) return r.json();
+            // Fallback if draft wasn't saved yet
+            return fetch("/api/public/admissions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(record),
+            }).then(function (r2) { return r2.json(); });
+          });
+
+          finalizeRequest
+            .catch(function () {})
+            .finally(function () {
+              const list = loadAll();
+              list.unshift(record);
+              saveAll(list);
+              sessionStorage.removeItem("cms_pending_submission");
+              try {
+                sessionStorage.setItem(
+                  "cms_latest_receipt",
+                  JSON.stringify({
+                    id: record.id,
+                    phone: parentPhone,
+                    studentName: record.student && record.student.fullName,
+                    submittedMode: "paid",
+                    transactionId: ref,
+                  })
+                );
+              } catch (e) {}
+
+              processing.hidden = true;
+              set("recRef", ref);
+              set("recAmountPaid", "₹" + feeAmount.toFixed(2));
+              set("recMethod", activeMethod);
+              set("recAppId", record.id);
+              set("recTime", fmtDate(paidAt));
+
+              const trackLink = document.getElementById("paySuccessPrimary");
+              if (trackLink) {
+                const phoneDigits = String(parentPhone || "").replace(/\D/g, "").slice(-10);
+                trackLink.href =
+                  "/admission-status?id=" +
+                  encodeURIComponent(record.id) +
+                  (phoneDigits ? "&phone=" + encodeURIComponent(phoneDigits) : "") +
+                  "&submitted=paid";
+              }
+              success.hidden = false;
+            });
+        }, 1200);
       });
 
       // Handle return from SIB Gateway
-      const urlParams = new URLSearchParams(window.location.search);
-      const status = urlParams.get('status');
-      if (status === 'success') {
-          if (success) success.hidden = false;
-          // In a real integration, you would fetch the final transaction details from the backend here
-      } else if (status === 'failed') {
-          alert("Payment was unsuccessful. Please try again or contact support.");
+      const status = urlParams.get("status");
+      if (status === "success") {
+        if (success) success.hidden = false;
+      } else if (status === "failed") {
+        alert("Payment was unsuccessful. Please try again or contact support.");
       }
 
       // Print receipt
       const printBtn = document.getElementById("printReceipt");
       if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
+    }
+
+    if (pending) {
+      initCheckoutUI(pending, pending.gatewayConfig || null);
+    } else if (queryAppId) {
+      fetch("/api/public/admissions/pending/" + encodeURIComponent(queryAppId))
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          if (res && res.success && res.data) {
+            initCheckoutUI(res.data, res.gatewayConfig || null);
+          } else {
+            initCheckoutUI(null, null);
+          }
+        })
+        .catch(function () { initCheckoutUI(null, null); });
+    } else {
+      initCheckoutUI(null, null);
     }
   }
 
@@ -1775,7 +1903,7 @@
   const loginForm = document.getElementById("adminLoginForm");
   if (loginForm) {
     if (sessionStorage.getItem(AUTH_KEY) === "1") {
-      window.location.replace("admin-dashboard.html");
+      window.location.replace("/admin");
     }
     const togglePass = document.getElementById("togglePass");
     const passInput = document.getElementById("admin_pass");
@@ -1791,14 +1919,42 @@
       const u = (document.getElementById("admin_user").value || "").trim();
       const p = (document.getElementById("admin_pass").value || "").trim();
       const err = document.getElementById("loginError");
-      if (u === ADMIN_USER && p === ADMIN_PASS) {
-        err.hidden = true;
-        sessionStorage.setItem(AUTH_KEY, "1");
-        sessionStorage.setItem("cms_admin_user", u);
-        window.location.href = "admin-dashboard.html";
-      } else {
-        err.hidden = false;
-      }
+      fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ username: u, password: p }),
+      })
+        .then(function (r) {
+          return r.json().then(function (body) {
+            return { ok: r.ok, body: body };
+          });
+        })
+        .then(function (res) {
+          if (res.ok && res.body && res.body.success) {
+            err.hidden = true;
+            sessionStorage.setItem(AUTH_KEY, "1");
+            sessionStorage.setItem("cms_admin_user", u);
+            if (res.body.token) {
+              sessionStorage.setItem("cms_admin_bearer_token", res.body.token);
+            }
+            var role = res.body.user && res.body.user.role;
+            if (role) sessionStorage.setItem("cms_admin_role", role);
+            window.location.href = role === "admission_admin" ? "/admin/admissions" : "/admin";
+          } else {
+            err.hidden = false;
+          }
+        })
+        .catch(function () {
+          if (u === ADMIN_USER && p === ADMIN_PASS) {
+            err.hidden = true;
+            sessionStorage.setItem(AUTH_KEY, "1");
+            sessionStorage.setItem("cms_admin_user", u);
+            window.location.href = "/admin";
+          } else {
+            err.hidden = false;
+          }
+        });
     });
   }
 
@@ -2875,5 +3031,922 @@
     // Initial render not required (donations tab is hidden by default and only renders when shown).
     // But render once now so badges are fresh if user lands on the careers tab via deep-link in future.
     renderCareers();
+  }
+
+  /* ============================================================
+     LIVE CMS PUBLIC BRIDGE (News Ticker, Footer Socials, Floating WhatsApp)
+     ============================================================ */
+  const siteHeaderEl = document.getElementById("siteHeader");
+  if (siteHeaderEl) {
+    fetch("/api/public/cms-config")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (cfg) {
+        if (!cfg || !cfg.success) return;
+
+        // 1. Pinned Top News Ticker
+        if (Array.isArray(cfg.tickerNews) && cfg.tickerNews.length > 0 && !document.getElementById("cmsNewsTicker")) {
+          var ticker = document.createElement("div");
+          ticker.id = "cmsNewsTicker";
+          ticker.setAttribute(
+            "style",
+            "background:#1E3A5F;color:#fff;font-size:12px;padding:7px 16px;border-bottom:1px solid rgba(212,175,55,0.35);display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;z-index:60;position:relative;"
+          );
+          var badge = '<span style="background:#D4AF37;color:#142845;font-weight:700;padding:2px 8px;border-radius:999px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;">Notice</span>';
+          var itemsHtml = cfg.tickerNews
+            .map(function (n) {
+              return '<span style="opacity:.95;font-weight:500;">' + esc(n.title) + "</span>";
+            })
+            .join('<span style="color:#D4AF37;margin:0 6px;">•</span>');
+          ticker.innerHTML = badge + '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">' + itemsHtml + "</div>";
+          siteHeaderEl.parentNode.insertBefore(ticker, siteHeaderEl);
+        }
+
+        // 2. Dynamic Footer Social Links
+        var social = cfg.social;
+        if (social && social.platforms) {
+          var p = social.platforms;
+          var socialUl = document.querySelector(".site-footer .socials");
+          if (socialUl) {
+            var links = [];
+            var addIcon = function (href, label, svg) {
+              links.push(
+                '<li><a href="' +
+                  esc(href) +
+                  '" target="_blank" rel="noopener noreferrer" aria-label="' +
+                  esc(label) +
+                  '" title="' +
+                  esc(label) +
+                  '">' +
+                  svg +
+                  "</a></li>"
+              );
+            };
+            if (p.instagram && p.instagram.enabled && p.instagram.placements && p.instagram.placements.footer) {
+              addIcon(p.instagram.url, "Instagram", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>');
+            }
+            if (p.facebook && p.facebook.enabled && p.facebook.placements && p.facebook.placements.footer) {
+              addIcon(p.facebook.url, "Facebook", '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>');
+            }
+            if (p.youtube && p.youtube.enabled && p.youtube.placements && p.youtube.placements.footer) {
+              addIcon(p.youtube.url, "YouTube", '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.8-.9-1.8-.9-2.2-1C16.7 4 12 4 12 4s-4.7 0-7.9.2c-.4.1-1.4.1-2.2 1C1.2 5.9 1 7.5 1 7.5S.8 9.4.8 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.8.9 1.9.9 2.4 1 1.7.1 7.7.2 7.7.2s4.7 0 7.9-.2c.4-.1 1.4-.1 2.2-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4C23.2 9.4 23 7.5 23 7.5zM9.8 15.2V8.6l6.2 3.3-6.2 3.3z"/></svg>');
+            }
+            if (p.whatsapp && p.whatsapp.enabled && p.whatsapp.placements && p.whatsapp.placements.footer) {
+              var waDigits = String(p.whatsapp.phone || "").replace(/\D/g, "");
+              var waHref = "https://wa.me/" + waDigits + (p.whatsapp.greeting ? "?text=" + encodeURIComponent(p.whatsapp.greeting) : "");
+              addIcon(waHref, "WhatsApp", '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M20.5 3.5A11.8 11.8 0 0 0 12 0C5.4 0 .1 5.3.1 11.9c0 2.1.6 4.2 1.6 6L0 24l6.3-1.7a11.9 11.9 0 0 0 5.7 1.5h.01c6.6 0 11.9-5.3 11.9-11.9 0-3.2-1.2-6.2-3.4-8.4z"/></svg>');
+            }
+            if (p.twitter && p.twitter.enabled && p.twitter.placements && p.twitter.placements.footer) {
+              addIcon(p.twitter.url, "X (Twitter)", '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>');
+            }
+            if (p.linkedin && p.linkedin.enabled && p.linkedin.placements && p.linkedin.placements.footer) {
+              addIcon(p.linkedin.url, "LinkedIn", '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6zM2 9h4v12H2z"/><circle cx="4" cy="4" r="2"/></svg>');
+            }
+            (social.customLinks || []).forEach(function (cl) {
+              if (cl.enabled && cl.placements && cl.placements.footer) {
+                addIcon(cl.url, cl.label, '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>');
+              }
+            });
+            if (links.length > 0) {
+              socialUl.innerHTML = links.join("");
+            }
+          }
+
+          // 3. Floating WhatsApp Chat Button
+          if (p.whatsapp && p.whatsapp.enabled && p.whatsapp.floatingEnabled && !document.getElementById("cmsFloatingWhatsApp")) {
+            var digits = String(p.whatsapp.phone || "").replace(/\D/g, "");
+            if (digits) {
+              var floatHref = "https://wa.me/" + digits + (p.whatsapp.greeting ? "?text=" + encodeURIComponent(p.whatsapp.greeting) : "");
+              var side = p.whatsapp.floatingPosition === "bottom-left" ? "left:22px;" : "right:22px;";
+              var btn = document.createElement("a");
+              btn.id = "cmsFloatingWhatsApp";
+              btn.href = floatHref;
+              btn.target = "_blank";
+              btn.rel = "noopener noreferrer";
+              btn.setAttribute("aria-label", "Chat on WhatsApp with Christ Mission School");
+              btn.setAttribute("title", p.whatsapp.greeting || "Chat with Christ Mission School");
+              btn.setAttribute(
+                "style",
+                "position:fixed;bottom:22px;" +
+                  side +
+                  "z-index:999;width:54px;height:54px;border-radius:999px;background:#25D366;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 26px rgba(15,23,42,0.28);transition:transform .2s ease;"
+              );
+              btn.innerHTML =
+                '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M20.5 3.5A11.8 11.8 0 0 0 12 0C5.4 0 .1 5.3.1 11.9c0 2.1.6 4.2 1.6 6L0 24l6.3-1.7a11.9 11.9 0 0 0 5.7 1.5h.01c6.6 0 11.9-5.3 11.9-11.9 0-3.2-1.2-6.2-3.4-8.4zM12 21.8h-.01c-1.8 0-3.6-.5-5.1-1.4l-.4-.2-3.7 1 1-3.6-.2-.4a9.8 9.8 0 0 1-1.5-5.3c0-5.5 4.4-9.9 9.9-9.9 2.6 0 5.1 1 7 2.9a9.8 9.8 0 0 1 2.9 7c0 5.5-4.4 9.9-9.9 9.9zm5.4-7.4c-.3-.1-1.7-.9-2-1s-.5-.1-.7.1-.8 1-1 1.2-.4.2-.7.1c-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6.1-.1.3-.4.4-.5.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5s-.7-1.6-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4s-1 1-1 2.4 1 2.8 1.2 3c.1.2 2 3.1 4.9 4.4.7.3 1.2.5 1.6.6.7.2 1.3.2 1.8.1.5-.1 1.7-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.6-.3z"/></svg>';
+              document.body.appendChild(btn);
+            }
+          }
+        }
+      })
+      .catch(function () {});
+  }
+
+  /* ============================================================
+     MODULE 6 LIVE PUBLIC ADMISSION FORM RUNTIME (admissions.html)
+     ============================================================ */
+  const staticAdmForm = document.getElementById("admissionForm");
+  if (staticAdmForm) {
+    fetch("/api/public/admission-form")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (res) {
+        if (!res || !res.success || !res.session) return;
+        var session = res.session;
+        var effectiveStatus = res.effectiveWindowStatus || session.window.status;
+        var countsByGrade = res.countsByGrade || {};
+        var enabledGrades = (session.grades || []).filter(function (g) { return g.enabled; });
+
+        // Update page banner & header metadata dynamically
+        document.title = (session.header.title || "Admission Form") + " " + session.academicYear + " — Christ Mission School";
+        var openLead = document.querySelector(".adm-banner__open-lead");
+        var openYear = document.querySelector(".adm-banner__open-year");
+        var openSub = document.querySelector(".adm-banner__open-sub");
+        if (openLead) {
+          openLead.textContent =
+            effectiveStatus === "closed"
+              ? "ADMISSIONS CLOSED"
+              : effectiveStatus === "waitlist"
+                ? "WAITLIST OPEN"
+                : "ADMISSIONS OPEN";
+        }
+        if (openYear) openYear.textContent = session.academicYear;
+        if (openSub && enabledGrades.length > 0) {
+          openSub.textContent =
+            "Classes: " +
+            enabledGrades[0].name +
+            (enabledGrades.length > 1 ? " to " + enabledGrades[enabledGrades.length - 1].name : "");
+        }
+
+        var admTitle = document.querySelector(".adm-title");
+        var admSubSpan = document.querySelector(".adm-subtitle span");
+        var admBadge = document.querySelector(".adm-medium-badge");
+        var admNote = document.querySelector(".adm-note");
+        if (admTitle && session.header.title) admTitle.textContent = session.header.title;
+        if (admSubSpan && session.header.subtitle) admSubSpan.textContent = session.header.subtitle;
+        if (admBadge && session.header.mediumBadge) admBadge.textContent = session.header.mediumBadge;
+        if (admNote && session.header.instructions) {
+          admNote.innerHTML =
+            '<span><strong>Instructions:</strong> ' + esc(session.header.instructions) +
+            (session.header.ageEligibilityNotice
+              ? '<br /><span style="color:#92400e;"><strong>Age Eligibility:</strong> ' + esc(session.header.ageEligibilityNotice) + "</span>"
+              : "") +
+            "</span>";
+        }
+
+        // Hide legacy static form and mount live schema-driven form
+        staticAdmForm.style.display = "none";
+        var mount = document.createElement("div");
+        mount.id = "cmsDynamicAdmissionMount";
+        staticAdmForm.parentNode.insertBefore(mount, staticAdmForm);
+
+        // If admissions are closed or deadline passed, display customizable banner
+        if (effectiveStatus === "closed") {
+          mount.innerHTML =
+            '<div style="background:#fff;border:1px solid #fecdd3;border-top:4px solid #e11d48;border-radius:16px;padding:36px 24px;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.06);margin:20px 0 40px;">' +
+              '<h2 style="font-family:Cormorant Garamond,Georgia,serif;font-size:28px;color:#1E3A5F;margin:0 0 10px;">Admissions Closed (' + esc(session.academicYear) + ')</h2>' +
+              '<p style="color:#475569;max-width:560px;margin:0 auto;line-height:1.65;font-size:15px;">' + esc(session.window.closedBannerMessage) + "</p>" +
+            "</div>";
+          return;
+        }
+
+        var formEl = document.createElement("form");
+        formEl.id = "dynamicAdmissionForm";
+        formEl.className = "adm-form";
+        formEl.noValidate = true;
+
+        function evalCond(field, vals) {
+          if (!field.visible) return false;
+          if (!field.condition || !field.condition.enabled) return true;
+          var depVal = String(vals[field.condition.dependsOnFieldKey] || "").toLowerCase();
+          var target = String(field.condition.value || "").toLowerCase();
+          if (field.condition.operator === "equals") return depVal === target;
+          if (field.condition.operator === "not_equals") return depVal !== target;
+          if (field.condition.operator === "contains") return depVal.indexOf(target) !== -1;
+          if (field.condition.operator === "not_empty") return depVal.trim().length > 0;
+          return true;
+        }
+
+        var formHtml = "";
+        if (effectiveStatus === "waitlist") {
+          formHtml +=
+            '<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:14px 18px;margin-bottom:20px;color:#92400e;font-size:14px;">' +
+              '<strong>Waitlist Only Mode:</strong> Applications for <strong>' + esc(session.academicYear) + '</strong> are currently being recorded on the priority waitlist.' +
+            "</div>";
+        }
+
+        // Section 1: Dynamic Grades
+        formHtml +=
+          '<section class="adm-section">' +
+            '<h2 class="adm-section__title"><span class="adm-section__num">1.</span> CHOICE OF ADMISSION (' + esc(session.academicYear) + ')</h2>' +
+            '<div class="adm-section__body">' +
+              '<label class="adm-label">Class Applying For <span class="req">*</span></label>' +
+              '<div class="adm-radio-grid">' +
+                enabledGrades
+                  .map(function (g, i) {
+                    var used = countsByGrade[g.name] || 0;
+                    var seatTag = g.seatLimit ? " · " + Math.max(0, g.seatLimit - used) + " seats left" : "";
+                    var feeTag = session.submission.paymentEnabled ? " (₹" + g.fee + ")" : "";
+                    return (
+                      '<label class="adm-radio">' +
+                        '<input type="radio" name="class_applying" value="' + esc(g.name) + '"' + (i === 0 ? " checked" : "") + ' required />' +
+                        '<span>' + esc(g.name + feeTag) + (seatTag ? '<small style="display:block;font-size:10px;opacity:.7;">' + esc(seatTag.slice(3)) + "</small>" : "") + "</span>" +
+                      "</label>"
+                    );
+                  })
+                  .join("") +
+              "</div>" +
+              '<p id="cmsGradeAgeHint" style="margin-top:10px;font-size:12px;color:#475569;"></p>' +
+            "</div>" +
+          "</section>";
+
+        // Dynamic Form Sections & Fields (with Passport Photo slots for Student Details & Parent / Guardian Info)
+        var photoSlotsConfig = {
+          student: session.studentPhoto || {
+            status: "mandatory",
+            maxSizeMb: 2,
+            label: "Upload Passport-Size Photo",
+            helperText: "JPG/PNG/WEBP, Max 2MB · Clear front-facing student portrait",
+            enableCropZoom: true,
+          },
+          father: session.parentPhoto || {
+            status: "optional",
+            maxSizeMb: 2,
+            label: "Father's / Guardian's Photo",
+            helperText: "JPG/PNG/WEBP, Max 2MB · Passport-size portrait",
+            enableCropZoom: true,
+          },
+          mother: session.motherPhoto || {
+            status: "optional",
+            maxSizeMb: 2,
+            label: "Mother's Photo",
+            helperText: "JPG/PNG/WEBP, Max 2MB · Passport-size portrait",
+            enableCropZoom: true,
+          },
+        };
+
+        function buildPassportBoxHtml(slotKey, cfg) {
+          if (!cfg || cfg.status === "hidden") return "";
+          return (
+            '<div class="cms-passport-col" data-passport-slot="' + esc(slotKey) + '">' +
+              '<div class="cms-passport-frame" data-pp-frame="' + esc(slotKey) + '" tabindex="0" role="button" aria-label="' + esc(cfg.label || "Upload Passport-Size Photo") + '">' +
+                '<div class="cms-passport-placeholder" data-pp-placeholder="' + esc(slotKey) + '">' +
+                  '<span class="cms-passport-placeholder__icon" aria-hidden="true">' +
+                    '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>' +
+                  "</span>" +
+                  '<p class="cms-passport-placeholder__title">' + esc(cfg.label || "Upload Passport-Size Photo") + (cfg.status === "mandatory" ? ' <span class="req">*</span>' : "") + "</p>" +
+                  '<p class="cms-passport-placeholder__sub">JPG/PNG, Max ' + esc(String(cfg.maxSizeMb || 2)) + "MB</p>" +
+                "</div>" +
+                '<img data-pp-img="' + esc(slotKey) + '" alt="' + esc(cfg.label || "Passport photo preview") + '" style="display:none;" />' +
+                '<div class="cms-passport-overlay" data-pp-overlay="' + esc(slotKey) + '" style="display:none;">' +
+                  '<button type="button" class="cms-passport-btn" data-pp-change="' + esc(slotKey) + '">Change Photo</button>' +
+                  (cfg.enableCropZoom ? '<button type="button" class="cms-passport-btn cms-passport-btn--gold" data-pp-crop="' + esc(slotKey) + '">Crop / Zoom</button>' : "") +
+                  '<button type="button" class="cms-passport-btn cms-passport-btn--danger" data-pp-remove="' + esc(slotKey) + '">Remove</button>' +
+                "</div>" +
+                '<input type="file" data-pp-input="' + esc(slotKey) + '" accept="image/jpeg,image/png,image/webp" style="display:none;" />' +
+              "</div>" +
+              '<div class="cms-passport-actions" data-pp-actions="' + esc(slotKey) + '" style="display:none;">' +
+                '<button type="button" class="cms-passport-btn" data-pp-change="' + esc(slotKey) + '">Change</button>' +
+                (cfg.enableCropZoom ? '<button type="button" class="cms-passport-btn cms-passport-btn--gold" data-pp-crop="' + esc(slotKey) + '">Crop</button>' : "") +
+                '<button type="button" class="cms-passport-btn cms-passport-btn--danger" data-pp-remove="' + esc(slotKey) + '">Remove</button>' +
+              "</div>" +
+              (cfg.helperText ? '<p class="cms-passport-helper">' + esc(cfg.helperText) + "</p>" : "") +
+              '<p class="cms-passport-error" data-pp-error="' + esc(slotKey) + '" style="display:none;"></p>' +
+            "</div>"
+          );
+        }
+
+        var activePhotoSlots = [];
+
+        (session.sections || []).forEach(function (sec, sIdx) {
+          var visibleFields = (sec.fields || []).filter(function (f) { return f.visible; });
+          var isStudentSection = sec.id === "sec-student" || sIdx === 0;
+          var isParentSection = sec.id === "sec-parent" || /parent|guardian/i.test(sec.title || "");
+
+          var sectionBoxesHtml = "";
+          if (isStudentSection && photoSlotsConfig.student.status !== "hidden") {
+            sectionBoxesHtml += buildPassportBoxHtml("student", photoSlotsConfig.student);
+            activePhotoSlots.push({ key: "student", cfg: photoSlotsConfig.student, sectionName: sec.title });
+          }
+          if (isParentSection) {
+            if (photoSlotsConfig.father.status !== "hidden") {
+              sectionBoxesHtml += buildPassportBoxHtml("father", photoSlotsConfig.father);
+              activePhotoSlots.push({ key: "father", cfg: photoSlotsConfig.father, sectionName: sec.title });
+            }
+            if (photoSlotsConfig.mother.status !== "hidden") {
+              sectionBoxesHtml += buildPassportBoxHtml("mother", photoSlotsConfig.mother);
+              activePhotoSlots.push({ key: "mother", cfg: photoSlotsConfig.mother, sectionName: sec.title });
+            }
+          }
+
+          if (visibleFields.length === 0 && !sectionBoxesHtml) return;
+          var fieldsHtml = visibleFields
+            .map(function (f) {
+              var spanStyle = f.width === "full" ? "grid-column:1 / -1;" : "";
+              var reqStar = f.required ? ' <span class="req">*</span>' : "";
+              var inputHtml = "";
+              if (f.type === "textarea") {
+                inputHtml = '<textarea name="' + esc(f.key) + '" rows="3" placeholder="' + esc(f.placeholder || "") + '"' + (f.required ? " required" : "") + "></textarea>";
+              } else if (f.type === "select") {
+                inputHtml =
+                  '<select name="' + esc(f.key) + '"' + (f.required ? " required" : "") + '>' +
+                    '<option value="">' + esc(f.placeholder || "Select an option") + "</option>" +
+                    (f.options || []).map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + "</option>"; }).join("") +
+                  "</select>";
+              } else if (f.type === "radio") {
+                inputHtml =
+                  '<div class="adm-inline-radios">' +
+                    (f.options || []).map(function (o) {
+                      return '<label class="adm-radio"><input type="radio" name="' + esc(f.key) + '" value="' + esc(o) + '"' + (f.required ? " required" : "") + ' /><span>' + esc(o) + "</span></label>";
+                    }).join("") +
+                  "</div>";
+              } else if (f.type === "checkbox") {
+                inputHtml =
+                  '<div class="adm-inline-radios">' +
+                    (f.options || []).map(function (o) {
+                      return '<label class="adm-radio"><input type="checkbox" name="' + esc(f.key) + '" value="' + esc(o) + '" /><span>' + esc(o) + "</span></label>";
+                    }).join("") +
+                  "</div>";
+              } else if (f.type === "file") {
+                var accept = (f.validation && f.validation.acceptedFormats ? f.validation.acceptedFormats.map(function (x) { return "." + x.toLowerCase(); }).join(",") : ".pdf,.jpg,.jpeg,.png");
+                inputHtml = '<input type="file" name="' + esc(f.key) + '" accept="' + esc(accept) + '"' + (f.required ? " required" : "") + " />";
+              } else {
+                var t = f.type === "phone" ? "tel" : f.type;
+                inputHtml =
+                  '<input type="' + esc(t) + '" name="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '"' +
+                  (f.required ? " required" : "") +
+                  (f.validation && f.validation.minLength ? ' minlength="' + f.validation.minLength + '"' : "") +
+                  (f.validation && f.validation.maxLength ? ' maxlength="' + f.validation.maxLength + '"' : "") +
+                  (f.validation && f.validation.pattern ? ' pattern="' + esc(f.validation.pattern) + '"' : "") +
+                  " />";
+              }
+              return (
+                '<div class="adm-field" data-dyn-field="' + esc(f.key) + '" style="' + spanStyle + '">' +
+                  '<label>' + esc(f.label) + reqStar + "</label>" +
+                  inputHtml +
+                  (f.helperText ? '<small style="display:block;margin-top:4px;font-size:11px;color:#64748b;">' + esc(f.helperText) + "</small>" : "") +
+                "</div>"
+              );
+            })
+            .join("");
+
+          formHtml +=
+            '<section class="adm-section" data-dyn-section="' + esc(sec.id) + '" data-has-passport="' + (sectionBoxesHtml ? "1" : "0") + '">' +
+              '<h2 class="adm-section__title"><span class="adm-section__num">' + (sIdx + 2) + '.</span> ' + esc(sec.title.toUpperCase()) + "</h2>" +
+              '<div class="adm-section__body">' +
+                (sec.description ? '<p style="margin:0 0 14px;font-size:13px;color:#64748b;">' + esc(sec.description) + "</p>" : "") +
+                (sectionBoxesHtml
+                  ? '<div class="cms-student-layout"><div class="cms-student-fields">' + fieldsHtml + '</div><div class="cms-passport-group">' + sectionBoxesHtml + "</div></div>"
+                  : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">' + fieldsHtml + "</div>") +
+              "</div>" +
+            "</section>";
+        });
+
+        // Document Checklist Section
+        var activeDocs = (session.documents || []).filter(function (d) { return d.status !== "hidden"; });
+        if (activeDocs.length > 0) {
+          formHtml +=
+            '<section class="adm-section">' +
+              '<h2 class="adm-section__title"><span class="adm-section__num">' + ((session.sections || []).length + 2) + '.</span> REQUIRED DOCUMENTS</h2>' +
+              '<div class="adm-section__body">' +
+                '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">' +
+                  activeDocs
+                    .map(function (doc) {
+                      var accept = (doc.acceptedFormats || ["PDF", "JPG", "PNG"]).map(function (x) { return "." + x.toLowerCase(); }).join(",");
+                      return (
+                        '<div class="adm-field" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">' +
+                          '<label style="font-weight:600;color:#1E3A5F;">' + esc(doc.label) + (doc.status === "mandatory" ? ' <span class="req">*</span>' : ' <span style="font-weight:400;color:#64748b;">(Optional)</span>') + "</label>" +
+                          '<p style="margin:2px 0 8px;font-size:11px;color:#64748b;">' + esc(doc.description) + " · " + esc((doc.acceptedFormats || []).join("/")) + " (Max " + doc.maxSizeMb + "MB)</p>" +
+                          '<input type="file" data-doc-key="' + esc(doc.key) + '" data-doc-label="' + esc(doc.label) + '" data-doc-max="' + doc.maxSizeMb + '" accept="' + esc(accept) + '"' + (doc.status === "mandatory" ? " required" : "") + " />" +
+                        "</div>"
+                      );
+                    })
+                    .join("") +
+                "</div>" +
+              "</div>" +
+            "</section>";
+        }
+
+        // Declaration & Submit (Dynamic per Super Admin Payment Toggle)
+        var initialFee = (enabledGrades[0] && enabledGrades[0].fee != null)
+          ? enabledGrades[0].fee
+          : (session.submission.defaultFeeAmount || 150);
+        var pm = session.submission.paymentMethods || { upi: true, qr: true, razorpay: true, manualOffline: true };
+        var methodLabels = [];
+        if (pm.upi !== false) methodLabels.push("UPI");
+        if (pm.qr !== false) methodLabels.push("QR Code");
+        if (pm.razorpay !== false) methodLabels.push("Razorpay / Card & Net Banking");
+        if (pm.manualOffline !== false) methodLabels.push("Manual Office Counter");
+
+        formHtml +=
+          '<section class="adm-section">' +
+            '<h2 class="adm-section__title"><span class="adm-section__num">' + ((session.sections || []).length + (activeDocs.length ? 3 : 2)) + '.</span> DECLARATION &amp; SUBMISSION</h2>' +
+            '<div class="adm-section__body">' +
+              '<label style="display:flex;align-items:flex-start;gap:10px;font-size:13px;color:#334155;cursor:pointer;line-height:1.55;">' +
+                '<input type="checkbox" id="dynDeclareCheck" required style="margin-top:3px;" />' +
+                '<span>' + esc(session.header.declarationTerms) + "</span>" +
+              "</label>" +
+              (session.submission.paymentEnabled
+                ? '<div id="cmsFeeSummaryCard" style="margin-top:16px;padding:16px 18px;border-radius:14px;background:#FDF8E7;border:1.5px solid rgba(212,175,55,0.55);color:#1E3A5F;">' +
+                    '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px dashed rgba(30,58,95,0.2);">' +
+                      '<strong style="font-size:14px;">Application Fee Breakdown (<span id="cmsFeeGradeName">' + esc((enabledGrades[0] && enabledGrades[0].name) || "Selected Class") + '</span>)</strong>' +
+                      '<span id="cmsFeeAmountBadge" style="font-size:18px;font-weight:800;color:#1E3A5F;">₹' + initialFee + '.00</span>' +
+                    "</div>" +
+                    '<div style="display:flex;justify-content:space-between;font-size:12.5px;color:#475569;margin-top:8px;"><span>Convenience / Gateway Charges</span><span>₹0.00</span></div>' +
+                    '<div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:700;color:#0f172a;margin-top:6px;"><span>Total Payable at Checkout</span><span id="cmsFeeTotalValue">₹' + initialFee + '.00</span></div>' +
+                    '<p style="margin:10px 0 0;font-size:12.5px;color:#334155;line-height:1.5;">' + esc(session.submission.paymentInstructions) + "</p>" +
+                    (methodLabels.length
+                      ? '<p style="margin:8px 0 0;font-size:11.5px;color:#1E3A5F;font-weight:600;">Accepted Modes: ' + esc(methodLabels.join(" · ")) + "</p>"
+                      : "") +
+                  "</div>"
+                : "") +
+              '<div id="dynFormError" style="display:none;margin-top:12px;padding:10px 14px;border-radius:10px;background:#fff1f2;border:1px solid #fecdd3;color:#be123c;font-size:13px;font-weight:500;"></div>' +
+              '<div style="margin-top:18px;display:flex;justify-content:flex-end;">' +
+                '<button type="submit" id="dynSubmitBtn" class="btn btn--navy" style="padding:14px 28px;font-size:14px;' +
+                  (session.submission.paymentEnabled ? "background:#047857;border-color:#047857;" : "") + '">' +
+                  (session.submission.paymentEnabled ? "PROCEED TO PAYMENT (₹" + initialFee + ")" : "SUBMIT ADMISSION APPLICATION") +
+                "</button>" +
+              "</div>" +
+            "</div>" +
+          "</section>";
+
+        formEl.innerHTML = formHtml;
+        mount.appendChild(formEl);
+
+        /* ---- Multi-Slot Passport-Size Photo Controllers (Student, Father/Guardian, Mother) ---- */
+        var passportDataUrls = { student: "", father: "", mother: "" };
+        var passportErrorSetters = {};
+
+        function openPassportCropModal(srcUrl, titleText, onApply) {
+          var existing = document.getElementById("cmsPassportCropModal");
+          if (existing) existing.remove();
+
+          var zoom = 1.1;
+          var ox = 0;
+          var oy = 0;
+          var dragging = false;
+          var startX = 0;
+          var startY = 0;
+          var startOx = 0;
+          var startOy = 0;
+
+          var modal = document.createElement("div");
+          modal.id = "cmsPassportCropModal";
+          modal.className = "cms-crop-modal";
+          modal.innerHTML =
+            '<div class="cms-crop-card">' +
+              '<div class="cms-crop-head">' +
+                '<span>' + esc(titleText || "Adjust Passport Photo (3.5 × 4.5)") + '</span>' +
+                '<button type="button" id="cmsCropClose" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer;">&times;</button>' +
+              "</div>" +
+              '<div class="cms-crop-body">' +
+                '<p style="margin:0;font-size:12px;color:#64748b;text-align:center;">Drag photo to center the face inside the oval passport guide, then adjust zoom.</p>' +
+                '<div class="cms-crop-stage" id="cmsCropStage">' +
+                  '<img id="cmsCropImg" src="' + srcUrl + '" alt="Crop preview" />' +
+                  '<div class="cms-crop-guide"></div>' +
+                "</div>" +
+                '<div class="cms-crop-controls">' +
+                  '<span>Zoom</span>' +
+                  '<input type="range" id="cmsCropZoom" min="1" max="2.6" step="0.05" value="1.1" />' +
+                  '<strong id="cmsCropZoomVal" style="min-width:34px;text-align:right;">1.1×</strong>' +
+                "</div>" +
+                '<div class="cms-crop-foot">' +
+                  '<button type="button" class="cms-passport-btn" id="cmsCropCancel">Cancel</button>' +
+                  '<button type="button" class="cms-passport-btn cms-passport-btn--gold" id="cmsCropApply" style="padding:7px 14px;font-size:12px;">Apply Passport Crop</button>' +
+                "</div>" +
+              "</div>" +
+            "</div>";
+          document.body.appendChild(modal);
+
+          var cropImg = document.getElementById("cmsCropImg");
+          var cropStage = document.getElementById("cmsCropStage");
+          var zoomInput = document.getElementById("cmsCropZoom");
+          var zoomVal = document.getElementById("cmsCropZoomVal");
+
+          function applyTransform() {
+            cropImg.style.transform = "translate(" + ox + "px, " + oy + "px) scale(" + zoom + ")";
+            zoomVal.textContent = zoom.toFixed(1) + "×";
+          }
+          applyTransform();
+
+          zoomInput.addEventListener("input", function () {
+            zoom = Number(zoomInput.value) || 1;
+            applyTransform();
+          });
+
+          function startDrag(clientX, clientY) {
+            dragging = true;
+            startX = clientX;
+            startY = clientY;
+            startOx = ox;
+            startOy = oy;
+          }
+          function moveDrag(clientX, clientY) {
+            if (!dragging) return;
+            ox = startOx + (clientX - startX);
+            oy = startOy + (clientY - startY);
+            applyTransform();
+          }
+
+          cropStage.addEventListener("mousedown", function (ev) { startDrag(ev.clientX, ev.clientY); });
+          window.addEventListener("mousemove", function onMove(ev) {
+            if (!document.body.contains(modal)) { window.removeEventListener("mousemove", onMove); return; }
+            moveDrag(ev.clientX, ev.clientY);
+          });
+          window.addEventListener("mouseup", function onUp() {
+            dragging = false;
+            if (!document.body.contains(modal)) window.removeEventListener("mouseup", onUp);
+          });
+          cropStage.addEventListener("touchstart", function (ev) {
+            if (ev.touches[0]) startDrag(ev.touches[0].clientX, ev.touches[0].clientY);
+          }, { passive: true });
+          cropStage.addEventListener("touchmove", function (ev) {
+            if (ev.touches[0]) moveDrag(ev.touches[0].clientX, ev.touches[0].clientY);
+          }, { passive: true });
+          cropStage.addEventListener("touchend", function () { dragging = false; });
+
+          function closeModal() { modal.remove(); }
+          document.getElementById("cmsCropClose").addEventListener("click", closeModal);
+          document.getElementById("cmsCropCancel").addEventListener("click", closeModal);
+
+          document.getElementById("cmsCropApply").addEventListener("click", function () {
+            var outW = 350;
+            var outH = 450;
+            var cvs = document.createElement("canvas");
+            cvs.width = outW;
+            cvs.height = outH;
+            var ctx = cvs.getContext("2d");
+            if (ctx && cropImg.naturalWidth && cropImg.naturalHeight) {
+              ctx.fillStyle = "#FFFFFF";
+              ctx.fillRect(0, 0, outW, outH);
+              var frameW = 210;
+              var frameH = 270;
+              var scaleRatio = outW / frameW;
+              var baseScale = Math.max(frameW / cropImg.naturalWidth, frameH / cropImg.naturalHeight);
+              var drawW = cropImg.naturalWidth * baseScale * zoom * scaleRatio;
+              var drawH = cropImg.naturalHeight * baseScale * zoom * scaleRatio;
+              var dx = (outW - drawW) / 2 + ox * scaleRatio;
+              var dy = (outH - drawH) / 2 + oy * scaleRatio;
+              ctx.drawImage(cropImg, dx, dy, drawW, drawH);
+              onApply(cvs.toDataURL("image/jpeg", 0.9));
+            }
+            closeModal();
+          });
+        }
+
+        activePhotoSlots.forEach(function (slot) {
+          var key = slot.key;
+          var cfg = slot.cfg;
+          var frame = formEl.querySelector('[data-pp-frame="' + key + '"]');
+          var input = formEl.querySelector('[data-pp-input="' + key + '"]');
+          var img = formEl.querySelector('[data-pp-img="' + key + '"]');
+          var placeholder = formEl.querySelector('[data-pp-placeholder="' + key + '"]');
+          var overlay = formEl.querySelector('[data-pp-overlay="' + key + '"]');
+          var actions = formEl.querySelector('[data-pp-actions="' + key + '"]');
+          var errEl = formEl.querySelector('[data-pp-error="' + key + '"]');
+          if (!frame || !input) return;
+
+          function setSlotError(msg) {
+            if (!errEl) return;
+            errEl.textContent = msg || "";
+            errEl.style.display = msg ? "block" : "none";
+            frame.classList.toggle("is-invalid", Boolean(msg));
+          }
+          passportErrorSetters[key] = setSlotError;
+
+          function updateSlotUi(dataUrl) {
+            passportDataUrls[key] = dataUrl || "";
+            setSlotError("");
+            if (passportDataUrls[key]) {
+              img.src = passportDataUrls[key];
+              img.style.display = "block";
+              placeholder.style.display = "none";
+              if (overlay) overlay.style.display = "flex";
+              if (actions) actions.style.display = "flex";
+              frame.classList.add("has-photo");
+            } else {
+              img.removeAttribute("src");
+              img.style.display = "none";
+              placeholder.style.display = "flex";
+              if (overlay) overlay.style.display = "none";
+              if (actions) actions.style.display = "none";
+              frame.classList.remove("has-photo");
+            }
+          }
+
+          function handleFile(file) {
+            if (!file) return;
+            var allowed = ["image/jpeg", "image/png", "image/webp"];
+            if (allowed.indexOf(file.type) === -1) {
+              setSlotError("Unsupported format. Please upload JPG, PNG, or WEBP.");
+              return;
+            }
+            var maxBytes = (cfg.maxSizeMb || 2) * 1024 * 1024;
+            if (file.size > maxBytes) {
+              setSlotError("Photo exceeds the " + (cfg.maxSizeMb || 2) + "MB size limit.");
+              return;
+            }
+            var reader = new FileReader();
+            reader.onload = function () {
+              var resUrl = String(reader.result || "");
+              if (!resUrl) return;
+              updateSlotUi(resUrl);
+              if (cfg.enableCropZoom) {
+                openPassportCropModal(resUrl, "Adjust " + (cfg.label || "Passport Photo"), updateSlotUi);
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+
+          frame.addEventListener("click", function (ev) {
+            if (ev.target && ev.target.closest("button")) return;
+            if (!passportDataUrls[key]) input.click();
+          });
+          frame.addEventListener("dragover", function (ev) {
+            ev.preventDefault();
+            frame.classList.add("is-dragover");
+          });
+          frame.addEventListener("dragleave", function () {
+            frame.classList.remove("is-dragover");
+          });
+          frame.addEventListener("drop", function (ev) {
+            ev.preventDefault();
+            frame.classList.remove("is-dragover");
+            if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) {
+              handleFile(ev.dataTransfer.files[0]);
+            }
+          });
+          input.addEventListener("change", function () {
+            if (input.files && input.files[0]) handleFile(input.files[0]);
+            input.value = "";
+          });
+
+          formEl.querySelectorAll('[data-pp-change="' + key + '"]').forEach(function (b) {
+            b.addEventListener("click", function (ev) { ev.stopPropagation(); input.click(); });
+          });
+          formEl.querySelectorAll('[data-pp-crop="' + key + '"]').forEach(function (b) {
+            b.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              if (passportDataUrls[key]) {
+                openPassportCropModal(passportDataUrls[key], "Adjust " + (cfg.label || "Passport Photo"), updateSlotUi);
+              }
+            });
+          });
+          formEl.querySelectorAll('[data-pp-remove="' + key + '"]').forEach(function (b) {
+            b.addEventListener("click", function (ev) { ev.stopPropagation(); updateSlotUi(""); });
+          });
+        });
+
+        function readCurrentValues() {
+          var vals = {};
+          var fd = new FormData(formEl);
+          fd.forEach(function (val, key) {
+            if (typeof val === "string") vals[key] = vals[key] ? vals[key] + ", " + val : val;
+          });
+          return vals;
+        }
+
+        function refreshDynamicState() {
+          var vals = readCurrentValues();
+          var gradeObj = enabledGrades.find(function (g) { return g.name === vals.class_applying; }) || enabledGrades[0];
+          var ageHint = document.getElementById("cmsGradeAgeHint");
+          if (ageHint && gradeObj) {
+            ageHint.textContent =
+              gradeObj.minDob && gradeObj.maxDob
+                ? "Eligible Date of Birth for " + gradeObj.name + ": " + gradeObj.minDob + " to " + gradeObj.maxDob
+                : "";
+          }
+          var submitBtn = document.getElementById("dynSubmitBtn");
+          if (submitBtn && session.submission.paymentEnabled && gradeObj) {
+            var liveFee = gradeObj.fee != null ? gradeObj.fee : (session.submission.defaultFeeAmount || 150);
+            submitBtn.textContent = "PROCEED TO PAYMENT (₹" + liveFee + ")";
+            var gNameEl = document.getElementById("cmsFeeGradeName");
+            var gAmtEl = document.getElementById("cmsFeeAmountBadge");
+            var gTotEl = document.getElementById("cmsFeeTotalValue");
+            if (gNameEl) gNameEl.textContent = gradeObj.name;
+            if (gAmtEl) gAmtEl.textContent = "₹" + liveFee + ".00";
+            if (gTotEl) gTotEl.textContent = "₹" + liveFee + ".00";
+          }
+
+          // Re-evaluate conditional visibility for every dynamic field
+          (session.sections || []).forEach(function (sec) {
+            var visibleInSec = 0;
+            (sec.fields || []).forEach(function (f) {
+              var wrapper = formEl.querySelector('[data-dyn-field="' + f.key + '"]');
+              if (!wrapper) return;
+              var show = evalCond(f, vals);
+              wrapper.style.display = show ? "" : "none";
+              wrapper.querySelectorAll("input, select, textarea").forEach(function (inp) {
+                inp.disabled = !show;
+              });
+              if (show) visibleInSec++;
+            });
+            var secEl = formEl.querySelector('[data-dyn-section="' + sec.id + '"]');
+            var keepForPassport = secEl && secEl.getAttribute("data-has-passport") === "1";
+            if (secEl) secEl.style.display = (visibleInSec > 0 || keepForPassport) ? "" : "none";
+          });
+        }
+
+        formEl.addEventListener("change", refreshDynamicState);
+        formEl.addEventListener("input", refreshDynamicState);
+        refreshDynamicState();
+
+        formEl.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var errBox = document.getElementById("dynFormError");
+          errBox.style.display = "none";
+
+          if (!formEl.checkValidity()) {
+            formEl.reportValidity();
+            return;
+          }
+
+          // Validate all mandatory Passport Photos (Student, Father/Guardian, Mother)
+          for (var pIdx = 0; pIdx < activePhotoSlots.length; pIdx++) {
+            var pSlot = activePhotoSlots[pIdx];
+            if (pSlot.cfg.status === "mandatory" && !passportDataUrls[pSlot.key]) {
+              var msg = "Please upload " + (pSlot.cfg.label || "the required passport-size photo") + " before submitting.";
+              if (passportErrorSetters[pSlot.key]) passportErrorSetters[pSlot.key](msg);
+              errBox.textContent = msg + " (" + pSlot.sectionName + ")";
+              errBox.style.display = "block";
+              var targetFrame = formEl.querySelector('[data-pp-frame="' + pSlot.key + '"]');
+              if (targetFrame && targetFrame.scrollIntoView) {
+                targetFrame.scrollIntoView({ behavior: "smooth", block: "center" });
+              }
+              return;
+            }
+          }
+
+          var vals = readCurrentValues();
+          var gradeObj = enabledGrades.find(function (g) { return g.name === vals.class_applying; }) || enabledGrades[0];
+
+          // Age eligibility check if minDob / maxDob configured
+          if (gradeObj && vals.dob) {
+            if ((gradeObj.minDob && vals.dob < gradeObj.minDob) || (gradeObj.maxDob && vals.dob > gradeObj.maxDob)) {
+              errBox.textContent =
+                "Student Date of Birth (" + vals.dob + ") is outside the eligible range for " + gradeObj.name +
+                " (" + (gradeObj.minDob || "any") + " to " + (gradeObj.maxDob || "any") + ").";
+              errBox.style.display = "block";
+              return;
+            }
+          }
+
+          // Validate uploaded document sizes
+          var uploadedDocs = [];
+          var docInputs = formEl.querySelectorAll("input[data-doc-key]");
+          for (var i = 0; i < docInputs.length; i++) {
+            var inp = docInputs[i];
+            if (inp.files && inp.files[0]) {
+              var file = inp.files[0];
+              var maxMb = Number(inp.getAttribute("data-doc-max") || 5);
+              if (file.size > maxMb * 1024 * 1024) {
+                errBox.textContent = inp.getAttribute("data-doc-label") + " exceeds the " + maxMb + " MB limit.";
+                errBox.style.display = "block";
+                return;
+              }
+              uploadedDocs.push({
+                id: "doc-" + Date.now() + "-" + i,
+                label: inp.getAttribute("data-doc-label"),
+                fileName: file.name,
+                size: file.size,
+                type: file.type || "application/octet-stream",
+              });
+            }
+          }
+
+          // Extract core fields + preserve any additional custom fields
+          var coreKeys = {
+            class_applying: 1, student_name: 1, dob: 1, gender: 1, nationality: 1,
+            religion: 1, blood_group: 1, aadhaar: 1, father_name: 1, father_occupation: 1,
+            mother_name: 1, parent_phone: 1, parent_email: 1, residential_address: 1,
+            pin_code: 1, previous_school_name: 1, previous_board: 1, tc_number: 1,
+          };
+          var customFields = {};
+          Object.keys(vals).forEach(function (k) {
+            if (!coreKeys[k] && vals[k]) customFields[k] = vals[k];
+          });
+
+          var feeAmount = gradeObj ? gradeObj.fee : session.submission.defaultFeeAmount || 150;
+          var payload = {
+            status: effectiveStatus === "waitlist" ? "Under Review" : "Pending",
+            sessionYear: session.academicYear,
+            schemaVersion: session.version,
+            customFields: customFields,
+            student: {
+              fullName: vals.student_name || "Applicant",
+              dob: vals.dob || "",
+              gender: vals.gender || "",
+              classApplying: vals.class_applying || (gradeObj && gradeObj.name) || "Nursery",
+              nationality: vals.nationality || "Indian",
+              religion: vals.religion || "",
+              bloodGroup: vals.blood_group || "",
+              aadhaar: vals.aadhaar || "",
+              photoUrl: passportDataUrls.student || "",
+            },
+            parent: {
+              fatherName: vals.father_name || "",
+              fatherOccupation: vals.father_occupation || "",
+              motherName: vals.mother_name || "",
+              phone: vals.parent_phone || "",
+              email: vals.parent_email || "",
+              fatherPhotoUrl: passportDataUrls.father || "",
+              motherPhotoUrl: passportDataUrls.mother || "",
+            },
+            address: {
+              street: vals.residential_address || "",
+              city: "Purnea",
+              district: "Purnea",
+              state: "Bihar",
+              pin: vals.pin_code || "",
+            },
+            previousSchool: {
+              name: vals.previous_school_name || "First-time School Entrant",
+              board: vals.previous_board || "",
+              lastClass: "",
+              tcNo: vals.tc_number || "",
+              tcDate: "",
+            },
+            payment: {
+              amount: session.submission.paymentEnabled ? feeAmount : 0,
+              currency: "INR",
+              status: session.submission.paymentEnabled ? "Pending" : "Free",
+              method: session.submission.paymentEnabled ? "" : "No Fee Required",
+              reference: session.submission.paymentEnabled ? "" : "FEE-DISABLED",
+            },
+            submissionState: session.submission.paymentEnabled
+              ? "Payment Pending"
+              : "Submitted (No Fee Required)",
+            documents: uploadedDocs,
+            notes: effectiveStatus === "waitlist" ? "Submitted during Waitlist Only window." : "",
+          };
+
+          var submitBtnEl = document.getElementById("dynSubmitBtn");
+          if (submitBtnEl) {
+            submitBtnEl.disabled = true;
+            submitBtnEl.textContent = session.submission.paymentEnabled
+              ? "SAVING DRAFT & OPENING CHECKOUT…"
+              : "SUBMITTING APPLICATION…";
+          }
+
+          // Always persist to backend first (Payment Pending draft when ON, or Submitted Free when OFF)
+          fetch("/api/public/admissions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          })
+            .then(function (r) {
+              if (!r.ok) throw new Error("Server returned " + r.status);
+              return r.json();
+            })
+            .then(function (saved) {
+              var savedApp = (saved && saved.data) || payload;
+              var appId = savedApp.id || (session.applicationIdPrefix + "0001");
+              var phoneDigits = String((savedApp.parent && savedApp.parent.phone) || vals.parent_phone || "")
+                .replace(/\D/g, "")
+                .slice(-10);
+
+              if (session.submission.paymentEnabled) {
+                var checkoutPayload = Object.assign({}, savedApp, {
+                  gatewayConfig: session.submission,
+                  father: {
+                    name: savedApp.parent && savedApp.parent.fatherName,
+                    mobile: savedApp.parent && savedApp.parent.phone,
+                    email: savedApp.parent && savedApp.parent.email,
+                  },
+                  mother: { name: savedApp.parent && savedApp.parent.motherName },
+                });
+                sessionStorage.setItem("cms_pending_submission", JSON.stringify(checkoutPayload));
+                window.location.href = "payment.html?appId=" + encodeURIComponent(appId);
+              } else {
+                try {
+                  sessionStorage.setItem(
+                    "cms_latest_receipt",
+                    JSON.stringify({
+                      id: appId,
+                      phone: phoneDigits,
+                      studentName: savedApp.student && savedApp.student.fullName,
+                      submittedMode: "free",
+                      confirmationTitle: session.submission.confirmationTitle,
+                      confirmationMessage: session.submission.confirmationMessage,
+                    })
+                  );
+                } catch (errStore) {}
+                window.location.href =
+                  "/admission-status?id=" +
+                  encodeURIComponent(appId) +
+                  (phoneDigits ? "&phone=" + encodeURIComponent(phoneDigits) : "") +
+                  "&submitted=free";
+              }
+            })
+            .catch(function (err) {
+              errBox.textContent = "Could not submit application: " + err.message;
+              errBox.style.display = "block";
+              if (submitBtnEl) {
+                submitBtnEl.disabled = false;
+                submitBtnEl.textContent = session.submission.paymentEnabled
+                  ? "PROCEED TO PAYMENT (₹" + feeAmount + ")"
+                  : "SUBMIT ADMISSION APPLICATION";
+              }
+            });
+        });
+      })
+      .catch(function () {});
   }
 })();

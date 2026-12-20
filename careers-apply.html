@@ -4,24 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Careers Application Portal | Christ Mission School</title>
-  <meta name="description" content="Complete your Christ Mission School careers application online after paying the ₹100 processing fee." />
-  <script>
-    (function () {
-      try {
-        if (sessionStorage.getItem("cms_careers_fee_ack_v1") !== "1") {
-          window.location.replace("careers-payment.html");
-        }
-      } catch (e) {
-        window.location.replace("careers-payment.html");
-      }
-    })();
-  </script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
+  <meta name="description" content="Apply online to join the Christ Mission School team. There is no application fee." />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet" />
   <style>
+    /* Safety net if the Tailwind CDN cannot load: never let pictures push the page sideways. */
+    img { max-width: 100%; }
     body { font-family: Inter, system-ui, sans-serif; background-color: #f8fafc; }
     .school-gradient { background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%); }
     .glass-card {
@@ -40,6 +34,7 @@
     .careers-upload__drop { position: relative; }
     .careers-upload__drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
   </style>
+  <link rel="stylesheet" href="assets/careers-tailwind.css" />
 </head>
 <body class="text-slate-800">
   <header class="school-gradient text-white py-10 px-6 text-center shadow-lg">

@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #1E3A5F;
+  --color-navy-dark: #142845;
+  --color-navy-soft: #2A4F7F;
+  --color-gold: #D4AF37;
+  --color-gold-dark: #B59224;
+  --color-gold-soft: #FDF8E7;
+  --color-canvas: #F8FAFC;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #F8FAFC;
+    color: #0F172A;
+    margin: 0;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Rich text preview & editor formatting */
+.cms-prose h2 {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #1E3A5F;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.cms-prose h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: #1E3A5F;
+  margin-top: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+
+.cms-prose p {
+  margin-bottom: 0.65rem;
+  line-height: 1.65;
+  color: #334155;
+}
+
+.cms-prose ul {
+  list-style: disc;
+  padding-left: 1.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.cms-prose ol {
+  list-style: decimal;
+  padding-left: 1.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.cms-prose blockquote {
+  border-left: 3px solid #D4AF37;
+  background-color: #FDF8E7;
+  padding: 0.75rem 1rem;
+  margin: 0.85rem 0;
+  font-style: italic;
+  color: #1E3A5F;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.cms-prose a {
+  color: #1E3A5F;
+  text-decoration: underline;
+  font-weight: 500;
+}
+
+.cms-prose img {
+  max-width: 100%;
+  border-radius: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+/* Subtle custom scrollbars for multi-panel workspaces */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
