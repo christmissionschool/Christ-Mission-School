@@ -456,7 +456,7 @@ app.post('/api/admin/login', loginIpLimiter, loginLimiter, (req, res) => {
   users[idx].lastLoginAt = new Date().toISOString();
   store.saveAdminUsers(users);
   loginLimiter.reset(req);
-  auditLog.record({ ...req, adminAccount: users[idx], ip: req.ip }, {
+  auditLog.record({ ...req, adminAccount: users[idx], ip: security.clientIp(req) }, {
     action: 'Signed In',
     module: 'auth',
     target: users[idx].username,
