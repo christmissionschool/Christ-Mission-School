@@ -8,7 +8,8 @@ try {
   bcrypt = null;
 }
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+// Same rule as server.js: data/ goes under STORAGE_DIR (a persistent disk) when it is set.
+const DATA_DIR = path.join(process.env.STORAGE_DIR ? path.resolve(process.env.STORAGE_DIR) : path.join(__dirname, '..'), 'data');
 
 function hashPassword(plain) {
   const pw = String(plain == null ? '' : plain).slice(0, 128);

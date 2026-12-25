@@ -31,7 +31,10 @@ dotenv.config();
 const app = express();
 app.disable('x-powered-by');
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, 'data');
+// Durable files (data/ and uploads/) live under STORAGE_DIR when it is set, e.g. a Render persistent disk
+// mount path. Without it they stay next to server.js, as before. Keep in step with server/store.js.
+const STORAGE_DIR = process.env.STORAGE_DIR ? path.resolve(process.env.STORAGE_DIR) : __dirname;
+const DATA_DIR = path.join(STORAGE_DIR, 'data');
 const gatewayEngine = createGatewayEngine(DATA_DIR);
 const auditLog = createAuditLog(DATA_DIR);
 const settingsStore = createSettingsStore(DATA_DIR);
@@ -60,7 +63,7 @@ function getRequestOrigin(req) {
 const SESSION_SECRET = security.loadSessionSecret(DATA_DIR);
 
 // Ensure uploads directory exists
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOADS_DIR = path.join(STORAGE_DIR, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
