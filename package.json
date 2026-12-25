@@ -8,7 +8,7 @@
     "dev": "node --watch server.js",
     "dev:admin": "npm --prefix admin run dev",
     "build:admin": "npm --prefix admin run build",
-    "build": "(npm --prefix admin install --include=dev && npm --prefix admin run build) || echo \"WARNING: admin dashboard build failed; deploying the website and API without /admin\"",
+    "build": "npm --prefix admin install --include=dev && npm --prefix admin run build",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
