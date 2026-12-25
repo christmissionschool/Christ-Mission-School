@@ -4,35 +4,29 @@
   "installCommand": "echo 'No install needed for the static frontend'",
   "buildCommand": "node scripts/vercel-build.js",
   "outputDirectory": "vercel-public",
-  "cleanUrls": false,
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "https://christmissionschool-j9f4.onrender.com/api/:path*" },
-    { "source": "/uploads/:path*", "destination": "https://christmissionschool-j9f4.onrender.com/uploads/:path*" },
-    { "source": "/admin", "destination": "https://christmissionschool-j9f4.onrender.com/admin" },
-    { "source": "/admin/:path*", "destination": "https://christmissionschool-j9f4.onrender.com/admin/:path*" },
-    { "source": "/admission-status", "destination": "/admission-status.html" }
-  ],
-  "redirects": [
-    { "source": "/admin-dashboard.html", "destination": "/admin", "permanent": false },
-    { "source": "/admin-login.html", "destination": "/admin", "permanent": false }
-  ],
-  "headers": [
+  "routes": [
+    { "src": "^/admin-(dashboard|login)\\.html$", "status": 307, "headers": { "Location": "/admin" } },
     {
-      "source": "/(.*)",
-      "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
-        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
-        { "key": "X-Permitted-Cross-Domain-Policies", "value": "none" },
-        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'" },
-        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" }
-      ]
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "X-Permitted-Cross-Domain-Policies": "none",
+        "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains"
+      },
+      "continue": true
     },
-    {
-      "source": "/(.*)\\.html",
-      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
-    }
+    { "src": "/(.*)\\.html", "headers": { "Cache-Control": "no-cache" }, "continue": true },
+    { "src": "^/api/(.*)$", "dest": "https://christmissionschool-j9f4.onrender.com/api/$1" },
+    { "src": "^/uploads/(.*)$", "dest": "https://christmissionschool-j9f4.onrender.com/uploads/$1" },
+    { "src": "^/admin$", "dest": "https://christmissionschool-j9f4.onrender.com/admin" },
+    { "src": "^/admin/(.*)$", "dest": "https://christmissionschool-j9f4.onrender.com/admin/$1" },
+    { "src": "^/admission-status$", "dest": "/admission-status.html" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "status": 404, "dest": "/404.html" }
   ]
 }
