@@ -16,6 +16,6 @@ data/payments.json
 data/career-resumes/
 
 # Private runtime data, keys & database JSONs (auto-seeded on server start — never commit)
-data/
+/data/
 admin/dist/
 vercel-public/
