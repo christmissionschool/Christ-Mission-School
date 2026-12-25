@@ -1990,7 +1990,7 @@ function createSeedAdminUsers() {
       id: 'usr-super-1',
       username: primaryUsername,
       email: 'admin@christmissionschool.com',
-      fullName: 'Rev. Thomas Mathew',
+      fullName: String(process.env.ADMIN_FULL_NAME || '').trim().slice(0, 80) || 'Rev. Thomas Mathew',
       phone: '+91 77829 54214',
       role: 'super_admin',
       status: 'Active',
