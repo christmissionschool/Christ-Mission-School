@@ -743,9 +743,11 @@
       };
       const VERIFIABLE_GROUPS = { qr: true, manualOffline: true };
       let firstVisibleMethod = null;
+      const hasUpiId = Boolean(gatewayConfig && gatewayConfig.upiId);
       payMethods.querySelectorAll(".pay-method").forEach(function (btn) {
         const grp = btn.getAttribute("data-gateway-group");
-        const visible = Boolean(grp && VERIFIABLE_GROUPS[grp]) && allowedGroups[grp] !== false;
+        const visible =
+          Boolean(grp && VERIFIABLE_GROUPS[grp]) && allowedGroups[grp] !== false && (grp !== "qr" || hasUpiId);
         btn.style.display = visible ? "" : "none";
         if (visible && !firstVisibleMethod) {
           firstVisibleMethod = btn.getAttribute("data-method");
@@ -777,6 +779,14 @@
           const meta = res && res.data && res.data.upi;
           if (meta && meta.upiId) {
             set("schoolUpiDisplay", meta.upiId);
+            const qrTab = payMethods.querySelector('[data-gateway-group="qr"]');
+            if (qrTab && allowedGroups.qr !== false) {
+              qrTab.style.display = "";
+              if (!activeMethod) {
+                selectMethodTab("UPI QR");
+                if (payNow) payNow.disabled = false;
+              }
+            }
             if (upiLink) {
               upiLink.href =
                 "upi://pay?pa=" + encodeURIComponent(meta.upiId) +

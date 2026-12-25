@@ -36,7 +36,7 @@ export function CustomUpiModal({ open, onClose, onCreated }: CustomUpiModalProps
       return;
     }
     if (!/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(upiId.trim())) {
-      setError('Enter a valid UPI ID (e.g. cmsmirganj@sbi).');
+      setError('Enter a valid UPI ID (e.g. schoolname@bank).');
       return;
     }
 
@@ -125,7 +125,7 @@ export function CustomUpiModal({ open, onClose, onCreated }: CustomUpiModalProps
                 required
                 value={upiId}
                 onChange={(e) => setUpiId(e.target.value)}
-                placeholder="cmsmirganj@sbi"
+                placeholder="schoolname@bank"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono font-semibold focus:border-[#1E3A5F] focus:outline-none"
               />
             </div>

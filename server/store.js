@@ -1934,14 +1934,14 @@ function createDefaultAdmissionSession(academicYear = '2026–2027', id = 'sess-
       defaultFeeAmount: 150,
       paymentGateway: 'all',
       paymentMethods: {
-        razorpay: true,
+        razorpay: false,
         upi: true,
         qr: true,
         manualOffline: true,
       },
-      upiId: 'cmsmirganj@sbi',
+      upiId: '',
       paymentInstructions:
-        'A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form.',
+        'A non-refundable application processing fee is payable by UPI or at the school office.',
     },
   };
 }
@@ -2087,17 +2087,16 @@ module.exports = {
           paymentEnabled: true,
           defaultFeeAmount: 150,
           paymentGateway: 'all',
-          paymentMethods: { razorpay: true, upi: true, qr: true, manualOffline: true },
-          upiId: 'cmsmirganj@sbi',
+          paymentMethods: { razorpay: false, upi: true, qr: true, manualOffline: true },
+          upiId: '',
           paymentInstructions:
-            'A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking.',
+            'A non-refundable application processing fee is payable by UPI or at the school office.',
         };
       } else {
         if (!s.submission.paymentGateway) s.submission.paymentGateway = 'all';
         if (!s.submission.paymentMethods) {
-          s.submission.paymentMethods = { razorpay: true, upi: true, qr: true, manualOffline: true };
+          s.submission.paymentMethods = { razorpay: false, upi: true, qr: true, manualOffline: true };
         }
-        if (!s.submission.upiId) s.submission.upiId = 'cmsmirganj@sbi';
       }
     };
     (cfg.sessions || []).forEach(hydrate);

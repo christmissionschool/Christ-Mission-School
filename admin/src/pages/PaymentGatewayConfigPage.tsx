@@ -370,7 +370,7 @@ export function PaymentGatewayConfigPage() {
     if (isManualUpi) {
       if (!displayName.trim()) return 'Gateway display name is required.';
       if (!/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(upiId.trim())) {
-        return 'Enter a valid UPI ID (e.g. cmsmirganj@sbi).';
+        return 'Enter a valid UPI ID (e.g. schoolname@bank).';
       }
       if (
         qrImageUrl.trim() &&
@@ -902,7 +902,7 @@ export function PaymentGatewayConfigPage() {
                     type="text"
                     value={upiId}
                     onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="cmsmirganj@sbi"
+                    placeholder="schoolname@bank"
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 font-mono text-xs font-bold text-[#1E3A5F] focus:border-[#1E3A5F] focus:bg-white focus:outline-none"
                   />
                 </div>

@@ -451,7 +451,7 @@ export function createSeedAdmissionSession(
         qr: true,
         manualOffline: true,
       },
-      upiId: 'cmsmirganj@sbi',
+      upiId: '',
       paymentInstructions:
         'A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form.',
     },
@@ -2837,7 +2837,7 @@ export const SEED_ADMISSION_FORM_CONFIG = {
           "qr": true,
           "manualOffline": true
         },
-        "upiId": "cmsmirganj@sbi",
+        "upiId": "",
         "paymentInstructions": "A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form."
       }
     },
@@ -3442,7 +3442,7 @@ export const SEED_ADMISSION_FORM_CONFIG = {
           "qr": true,
           "manualOffline": true
         },
-        "upiId": "cmsmirganj@sbi",
+        "upiId": "",
         "paymentInstructions": "A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form."
       }
     }
@@ -4050,7 +4050,7 @@ export const SEED_ADMISSION_FORM_CONFIG = {
           "qr": true,
           "manualOffline": true
         },
-        "upiId": "cmsmirganj@sbi",
+        "upiId": "",
         "paymentInstructions": "A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form."
       }
     }
@@ -4664,7 +4664,7 @@ export const SEED_ADMISSION_FORM_CONFIG = {
             "qr": true,
             "manualOffline": true
           },
-          "upiId": "cmsmirganj@sbi",
+          "upiId": "",
           "paymentInstructions": "A non-refundable application processing fee is payable via UPI, QR Code, Razorpay / Card, or Net Banking upon submitting this form."
         }
       }

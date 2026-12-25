@@ -186,9 +186,9 @@ export function SubmissionSettingsTab({
             <input
               type="text"
               disabled={!session.submission.paymentEnabled}
-              value={session.submission.upiId || 'cmsmirganj@sbi'}
+              value={session.submission.upiId || ''}
               onChange={(e) => updateSubmission({ upiId: e.target.value })}
-              placeholder="cmsmirganj@sbi"
+              placeholder="schoolname@bank"
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono font-semibold text-slate-800 disabled:bg-slate-100 focus:border-[#1E3A5F] focus:outline-none"
             />
           </div>

@@ -139,7 +139,7 @@ export function AdmissionFormEditorPage() {
           qr: true,
           manualOffline: true,
         },
-        upiId: draft.submission.upiId || 'cmsmirganj@sbi',
+        upiId: draft.submission.upiId || '',
         paymentInstructions: draft.submission.paymentInstructions,
         publishLive: true,
       });

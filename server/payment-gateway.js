@@ -496,7 +496,7 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
         ok: upiOk,
         detail: upiOk
           ? `Valid UPI ID (${upiId}) ready for QR & VPA checkout.`
-          : 'Enter a valid UPI ID (e.g., cmsmirganj@sbi).',
+          : 'Enter a valid UPI ID (e.g., schoolname@bank).',
       });
       const qrUrl = String(config.customMeta?.qrImageUrl || '').trim();
       if (qrUrl) {
@@ -989,16 +989,15 @@ function createSeedGateways() {
       convenienceFeePercent: 0,
       convenienceFeeFlat: 0,
       customMeta: {
-        upiId: 'cmsmirganj@sbi',
+        upiId: '',
         payeeName: 'Christ Mission School, Purnea',
         qrImageUrl: '',
         requireUtr: true,
-        instructions:
-          'Scan the official Christ Mission School UPI QR or pay to cmsmirganj@sbi and submit your 12-digit UTR number.',
+        instructions: 'Scan the official school UPI QR or pay to the school UPI ID and submit your 12-digit UTR number.',
       },
-      lastTestAt: now,
-      lastTestOk: true,
-      lastTestMessage: 'School UPI ID verified.',
+      lastTestAt: null,
+      lastTestOk: null,
+      lastTestMessage: '',
       updatedBy: 'System Seed',
       updatedAt: now,
     }),
@@ -1586,7 +1585,7 @@ function createGatewayEngine(dataDir) {
         instructions: String(body.customMeta.instructions || '').trim().slice(0, 400),
       };
       if (nextCustom.upiId && !/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(nextCustom.upiId)) {
-        return { error: 'Please enter a valid UPI ID (e.g. cmsmirganj@sbi).', status: 400 };
+        return { error: 'Please enter a valid UPI ID (e.g. schoolname@bank).', status: 400 };
       }
       if (nextCustom.qrImageUrl && !isSafeImageUrl(nextCustom.qrImageUrl)) {
         return { error: 'QR image must be an https:// link or a picture uploaded to this website (/uploads/…).', status: 400 };
@@ -1711,7 +1710,7 @@ function createGatewayEngine(dataDir) {
     const upiId = String(body.upiId || '').trim();
     if (!displayName) return { error: 'Gateway display name is required.', status: 400 };
     if (!/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(upiId)) {
-      return { error: 'Enter a valid UPI ID (e.g., cmsmirganj@sbi).', status: 400 };
+      return { error: 'Enter a valid UPI ID (e.g., schoolname@bank).', status: 400 };
     }
     if (body.qrImageUrl && !isSafeImageUrl(String(body.qrImageUrl).trim())) {
       return { error: 'QR image must be an https:// link or a picture uploaded to this website (/uploads/…).', status: 400 };
