@@ -4572,3 +4572,16 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
   border-radius: 12px;
   background: #0f172a;
 }
+
+/* Small laptops (1001px-1100px): keep "Contact Us" clear of the header button */
+@media (min-width: 1001px) and (max-width: 1100px) {
+  .site-header > .container { padding-left: 16px; padding-right: 16px; }
+  .header-cluster { gap: 12px; }
+  .nav__list { gap: 10px; }
+  .nav__link { font-size: 12px; }
+  .header-ctas { padding-left: 8px; }
+  .btn--cta-header { padding: 9px 10px; font-size: 11px; }
+}
+
+/* Careers note: plain text without an icon must wrap as one paragraph */
+.adm-note:not(:has(.adm-note__icon)) { display: block; }

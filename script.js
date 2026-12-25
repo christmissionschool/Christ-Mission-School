@@ -659,21 +659,9 @@
       pending = rawPending ? JSON.parse(rawPending) : null;
     } catch (e) {}
 
-    // Handle bank gateway redirect callbacks cleanly even if sessionStorage is empty
-    if (queryStatus === "success" && !pending && !queryAppId) {
-      const successOverlay = document.getElementById("paySuccess");
-      if (grid) grid.style.display = "none";
-      if (empty) empty.hidden = true;
-      const orderParam = (urlParams.get("orderId") || "").trim();
-      const recRef = document.getElementById("recRef");
-      const recMethod = document.getElementById("recMethod");
-      const recTime = document.getElementById("recTime");
-      if (recRef && orderParam) recRef.textContent = orderParam;
-      if (recMethod) recMethod.textContent = "Online Gateway";
-      if (recTime) recTime.textContent = fmtDate(new Date().toISOString());
-      if (successOverlay) successOverlay.hidden = false;
-      const printBtnCb = document.getElementById("printReceipt");
-      if (printBtnCb) printBtnCb.addEventListener("click", function () { window.print(); });
+    // A web address alone is never proof of payment: send "success" returns to the status tracker
+    if (queryStatus === "success") {
+      window.location.replace("/admission-status");
       return;
     }
     if (queryStatus === "failed") {
@@ -755,9 +743,11 @@
       };
       const VERIFIABLE_GROUPS = { qr: true, manualOffline: true };
       let firstVisibleMethod = null;
+      const hasUpiId = Boolean(gatewayConfig && gatewayConfig.upiId);
       payMethods.querySelectorAll(".pay-method").forEach(function (btn) {
         const grp = btn.getAttribute("data-gateway-group");
-        const visible = Boolean(grp && VERIFIABLE_GROUPS[grp]) && allowedGroups[grp] !== false;
+        const visible =
+          Boolean(grp && VERIFIABLE_GROUPS[grp]) && allowedGroups[grp] !== false && (grp !== "qr" || hasUpiId);
         btn.style.display = visible ? "" : "none";
         if (visible && !firstVisibleMethod) {
           firstVisibleMethod = btn.getAttribute("data-method");
@@ -786,7 +776,26 @@
       fetch("/api/public/payment-checkout-config")
         .then(function (r) { return r.ok ? r.json().catch(function () { return null; }) : null; })
         .then(function (res) {
-          const meta = res && res.data && res.data.active && res.data.active.customMeta;
+          const meta = res && res.data && res.data.upi;
+          if (meta && meta.upiId) {
+            set("schoolUpiDisplay", meta.upiId);
+            const qrTab = payMethods.querySelector('[data-gateway-group="qr"]');
+            if (qrTab && allowedGroups.qr !== false) {
+              qrTab.style.display = "";
+              if (!activeMethod) {
+                selectMethodTab("UPI QR");
+                if (payNow) payNow.disabled = false;
+              }
+            }
+            if (upiLink) {
+              upiLink.href =
+                "upi://pay?pa=" + encodeURIComponent(meta.upiId) +
+                "&pn=" + encodeURIComponent(meta.payeeName || "Christ Mission School") +
+                "&am=" + encodeURIComponent(feeAmount.toFixed(2)) +
+                "&cu=INR&tn=" + encodeURIComponent("Admission Fee " + record.id);
+              upiLink.hidden = false;
+            }
+          }
           const qrImg = document.getElementById("payQrImg");
           const qrBox = document.getElementById("payQrBox");
           const safeQr = meta && safePublicUrl(meta.qrImageUrl, false);
@@ -894,14 +903,6 @@
               alert(err.message || "Could not record the payment. Please try again.");
             });
         });
-      }
-
-      if (queryStatus === "success" && success) {
-        set("recRef", urlParams.get("orderId") || record.id);
-        set("recMethod", "Online Gateway");
-        set("recAppId", record.id);
-        set("recTime", fmtDate(new Date().toISOString()));
-        success.hidden = false;
       }
 
       const printBtn = document.getElementById("printReceipt");
