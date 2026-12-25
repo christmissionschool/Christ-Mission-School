@@ -5,6 +5,7 @@
  * and URL/key validation utilities.
  */
 const crypto = require('crypto');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 
@@ -29,6 +30,41 @@ function loadSessionSecret(dataDir) {
   return fresh;
 }
 
+/**
+ * The visitor's IP address.
+ * Requests forwarded by Vercel (vercel.json rewrites of /api, /uploads, /admin) reach this server from
+ * Vercel's machines, so req.ip would be Vercel's address and every visitor would share one rate-limit bucket.
+ * Vercel replaces X-Forwarded-For with the real visitor IP and, through a vercel.json transform, adds the
+ * secret header x-cms-origin-secret. That header is trusted only when it matches RENDER_ORIGIN_SECRET;
+ * anyone calling the Render address directly cannot fake it, so for them req.ip is used as before.
+ */
+const ORIGIN_SECRET_HEADER = 'x-cms-origin-secret';
+const ORIGIN_SECRET = String(process.env.RENDER_ORIGIN_SECRET || '').trim();
+const ORIGIN_SECRET_DIGEST =
+  ORIGIN_SECRET.length >= 32 ? crypto.createHash('sha256').update(ORIGIN_SECRET).digest() : null;
+
+function isFromVercel(req) {
+  if (!ORIGIN_SECRET_DIGEST) return false;
+  const sent = req.headers && req.headers[ORIGIN_SECRET_HEADER];
+  if (typeof sent !== 'string' || !sent) return false;
+  const sentDigest = crypto.createHash('sha256').update(sent).digest();
+  return crypto.timingSafeEqual(sentDigest, ORIGIN_SECRET_DIGEST);
+}
+
+function firstIp(value) {
+  const first = String(value || '').split(',')[0].trim();
+  return net.isIP(first) ? first : '';
+}
+
+function clientIp(req) {
+  if (isFromVercel(req)) {
+    const h = req.headers;
+    const ip = firstIp(h['x-vercel-forwarded-for']) || firstIp(h['x-real-ip']) || firstIp(h['x-forwarded-for']);
+    if (ip) return ip;
+  }
+  return String(req.ip || (req.socket && req.socket.remoteAddress) || 'unknown').slice(0, 64);
+}
+
 /** Fixed-window in-memory rate limiter keyed by IP (plus an optional extra key) with a hard Map size cap. */
 function createRateLimiter({ windowMs, max, message, keyFn, maxEntries = 20000 }) {
   const hits = new Map();
@@ -38,7 +74,7 @@ function createRateLimiter({ windowMs, max, message, keyFn, maxEntries = 20000 }
   }, Math.min(windowMs, 60 * 1000)).unref();
 
   function key(req) {
-    const ip = String(req.ip || (req.socket && req.socket.remoteAddress) || 'unknown').slice(0, 64);
+    const ip = clientIp(req);
     if (!keyFn) return ip;
     const extra = String(keyFn(req) || '').slice(0, 120);
     return `${ip}|${extra}`;
@@ -353,6 +389,7 @@ function sanitizeHtml(raw, maxLen = 100000) {
 
 module.exports = {
   loadSessionSecret,
+  clientIp,
   createRateLimiter,
   securityHeaders,
   corsOptions,

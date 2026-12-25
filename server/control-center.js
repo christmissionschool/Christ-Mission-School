@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { str, isEmail, digits } = require('./security');
+const { str, isEmail, digits, clientIp } = require('./security');
 const {
   AUDIT_LOG_RETENTION_MONTHS,
   getAuditLogCutoff,
@@ -101,7 +101,7 @@ function createAuditLog(dataDir) {
       details: str(details, 600),
       before: before === undefined ? undefined : before,
       after: after === undefined ? undefined : after,
-      ip: req ? String(req.ip || '').slice(0, 64) : '',
+      ip: req ? clientIp(req) : '',
     };
     const list = load();
     list.unshift(entry);

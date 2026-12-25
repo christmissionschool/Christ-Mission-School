@@ -2185,7 +2185,7 @@
     const media = document.createElement("div");
     media.className = "news-card__media";
     const img = document.createElement("img");
-    img.src = safePublicUrl(post.coverImage, false) || "/assets/cms-students-hero.png";
+    img.src = safePublicUrl(post.coverImage, false) || "/assets/cms-students-hero.webp";
     img.alt = post.title || "School news";
     img.loading = "lazy";
     media.appendChild(img);
