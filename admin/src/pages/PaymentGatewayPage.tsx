@@ -456,6 +456,11 @@ export function PaymentGatewayPage() {
         </div>
       </section>
 
+      <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+        <strong>Online checkout is not connected yet.</strong> Razorpay, Cashfree, PhonePe, PayU and Stripe keys can be saved here,
+        but parents on the website can only pay by school UPI QR or at the office. Verify each UPI payment in your bank statement before marking it Paid.
+      </div>
+
       {/* Warning banner when no primary gateway is active */}
       {!activeGateway && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">

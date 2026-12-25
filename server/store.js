@@ -8,7 +8,7 @@ try {
   bcrypt = null;
 }
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = path.join(process.env.STORAGE_DIR || path.join(__dirname, '..'), 'data');
 
 function hashPassword(plain) {
   const pw = String(plain == null ? '' : plain).slice(0, 128);
@@ -2025,7 +2025,7 @@ function hydrateAdmissionRecord(item, idx) {
 
 module.exports = {
   getAdmissions: () =>
-    readJson('admissions.json', createSeedAdmissions).map((item, idx) =>
+    readJson('admissions.json', () => (process.env.NODE_ENV === 'production' ? [] : createSeedAdmissions())).map((item, idx) =>
       hydrateAdmissionRecord(item, idx)
     ),
   saveAdmissions: (list) => writeJson('admissions.json', list),

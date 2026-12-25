@@ -1,6 +1,6 @@
+require('dotenv').config(); // before the modules below read process.env
 const express = require('express');
 const cors = require('cors');
-const dotenv = require('dotenv');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -26,17 +26,23 @@ const { registerContentRoutes, cleanNewsPayload } = require('./server/content-ad
 const images = require('./server/images');
 const { registerAdmissionEntryRoutes } = require('./server/admission-entry');
 
-dotenv.config();
 
 const app = express();
 app.disable('x-powered-by');
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, 'data');
+// STORAGE_DIR: folder on a persistent disk for all saved data and uploads (default: beside the code)
+const STORAGE_DIR = process.env.STORAGE_DIR || __dirname;
+const DATA_DIR = path.join(STORAGE_DIR, 'data');
 const gatewayEngine = createGatewayEngine(DATA_DIR);
 const auditLog = createAuditLog(DATA_DIR);
 const settingsStore = createSettingsStore(DATA_DIR);
 const ledger = createLedger(store);
 const DUMMY_PASSWORD_HASH = store.hashPassword('dummy-timing-shield-never-matches-0000');
+
+/** Today's date (YYYY-MM-DD) in India, whatever time zone the server runs in. */
+function todayIST() {
+  return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
 
 function getRequestOrigin(req) {
   const configured = String(process.env.BASE_URL || '').trim().replace(/\/+$/, '');
@@ -60,7 +66,7 @@ function getRequestOrigin(req) {
 const SESSION_SECRET = security.loadSessionSecret(DATA_DIR);
 
 // Ensure uploads directory exists
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOADS_DIR = path.join(STORAGE_DIR, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
@@ -1353,7 +1359,7 @@ app.post('/api/public/admissions', publicSubmitLimiter, (req, res) => {
   // Refuse submissions while the admission window is closed; derive waitlist strictly server-side
   let isWaitlistWindow = false;
   if (activeSess && activeSess.window) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIST();
     const w = activeSess.window;
     const closed =
       w.status === 'closed' ||
@@ -2083,7 +2089,7 @@ app.get('/api/public/admission-form', (_req, res) => {
     return res.status(503).json({ success: false, message: 'Admission form is currently unavailable.' });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIST();
   const win = activeSession.window || { status: 'open' };
   let effectiveWindowStatus = win.status || 'open';
   if (effectiveWindowStatus === 'open') {
@@ -2603,7 +2609,7 @@ registerContentRoutes(app, { store, requireContentAccess, makeAuditEntry, auditL
  * ========================================================================== */
 
 app.get('/api/public/cms-config', (_req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIST();
   const social = store.getSocial();
   const news = store.getNews().filter((post) => {
     if (post.status !== 'Published' && post.status !== 'Scheduled') return false;
@@ -2701,12 +2707,24 @@ app.get('/api/admin/payment-gateways', requireSuperAdmin, (req, res) => {
   });
 });
 
+/** The admission form keeps its own copy of the UPI ID; update it when the gateway's UPI ID is saved. */
+function syncSchoolUpiId(upiId) {
+  if (!upiId) return;
+  const cfg = store.getAdmissionFormConfig();
+  const sessions = [...(cfg.sessions || []), ...Object.values(cfg.publishedSessions || {})];
+  for (const s of sessions) if (s && s.submission) s.submission.upiId = upiId;
+  store.saveAdmissionFormConfig(cfg);
+}
+
 function handleUpdateGateway(req, res) {
   const origin = getRequestOrigin(req);
   const actorName = (req.adminAccount && (req.adminAccount.fullName || req.adminAccount.username)) || 'Super Admin';
   const result = gatewayEngine.updateGateway(req.params.id, req.body || {}, actorName, origin);
   if (result.error) {
     return res.status(result.status || 400).json({ success: false, message: result.error });
+  }
+  if (result.changes && result.changes.includes('Manual UPI / QR settings')) {
+    syncSchoolUpiId(result.gateway.customMeta && result.gateway.customMeta.upiId);
   }
   if (result.changes && result.changes.length > 0) {
     auditLog.record(req, {
@@ -2981,7 +2999,7 @@ const STRICT_SETTLED_EVENTS = {
   stripe: new Set(['checkout.session.completed', 'payment_intent.succeeded']),
   cashfree: new Set(['payment_success_webhook', 'success']),
   phonepe: new Set(['payment_success']),
-  payu: new Set(['payment.success', 'success']),
+  payu: new Set(['payment_success', 'payment.success', 'success']),
 };
 
 app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {

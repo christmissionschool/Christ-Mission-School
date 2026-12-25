@@ -642,7 +642,7 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
     return {
       ok: allOk,
       summary: allOk
-        ? `Connected to ${meta.displayName} (${isTest ? 'Sandbox / Test' : 'Live / Production'}) successfully!`
+        ? `${meta.displayName} (${isTest ? 'Sandbox / Test' : 'Live / Production'}): key format and server reachability OK. The keys have NOT been verified with the provider.`
         : `${meta.displayName} verification failed — review the checks below.`,
       checks,
     };
@@ -1005,32 +1005,9 @@ function createSeedGateways() {
   ];
 }
 
+/** A new install starts with an empty history: the dashboard must only show real transactions. */
 function createSeedHealthEvents() {
-  const now = Date.now();
-  const h = (hrsAgo) => new Date(now - hrsAgo * 3600 * 1000).toISOString();
-  return [
-    { id: 'txh-1', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 240, usedFallback: false, timestamp: h(1.2) },
-    { id: 'txh-2', kind: 'webhook', eventName: 'payment.captured', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 115, usedFallback: false, timestamp: h(1.2) },
-    { id: 'txh-3', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 200, latencyMs: 280, usedFallback: false, timestamp: h(4.1) },
-    { id: 'txh-4', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 210, usedFallback: false, timestamp: h(6.8) },
-    {
-      id: 'txh-5',
-      kind: 'checkout',
-      providerName: 'razorpay',
-      status: 'failed',
-      amount: 150,
-      latencyMs: 4120,
-      usedFallback: false,
-      errorCode: 'GATEWAY_TIMEOUT',
-      errorMessage: 'Upstream checkout handshake timed out after 4120ms.',
-      actionableHint: 'Run Test Connection to verify Razorpay API reachability and keep a Secondary Fallback active.',
-      retryable: true,
-      timestamp: h(9.3),
-    },
-    { id: 'txh-6', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 225, usedFallback: false, timestamp: h(12.4) },
-    { id: 'txh-9', kind: 'checkout', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 85, usedFallback: true, timestamp: h(3.0) },
-    { id: 'txh-10', kind: 'checkout', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 70, usedFallback: false, timestamp: h(8.5) },
-  ];
+  return [];
 }
 
 function createGatewayEngine(dataDir) {
@@ -1358,7 +1335,7 @@ function createGatewayEngine(dataDir) {
       connectionStatus = 'Disconnected';
     } else if (activeEnv.lastTestOk === false || (healthRow && healthRow.healthStatus === 'down')) {
       connectionStatus = 'Error';
-    } else if (norm.isActive || activeEnv.lastTestOk === true || configured) {
+    } else if (activeEnv.lastTestOk === true) {
       connectionStatus = 'Connected';
     }
 
@@ -2126,13 +2103,18 @@ function createGatewayEngine(dataDir) {
     const configs = readConfigs();
     const active = configs.find((c) => c.isActive && isGatewayConfigured(c)) || null;
     const fallback = configs.find((c) => c.isFallback && !c.isActive && isGatewayConfigured(c)) || null;
+    const isUpi = (c) => Boolean(c && (c.isCustom || c.providerName === 'manual_upi'));
+    const upiGateway = [active, fallback].find(isUpi) || null;
+    const upi = upiGateway ? upiGateway.customMeta : null;
     if (!active) {
       return {
+        upi,
         active: null,
         fallback: fallback ? { providerName: fallback.providerName, displayName: fallback.displayName } : null,
       };
     }
     return {
+      upi,
       active: {
         providerName: active.providerName,
         displayName: active.displayName,
