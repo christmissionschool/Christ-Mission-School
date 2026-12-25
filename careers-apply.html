@@ -16,6 +16,10 @@
   <style>
     /* Safety net if the Tailwind CDN cannot load: never let pictures push the page sideways. */
     img { max-width: 100%; }
+    /* Success popup: these utilities are not in careers-tailwind.css, so it showed before submitting. */
+    #careersSuccess { position: fixed; inset: 0; z-index: 50; background: rgba(15, 23, 42, 0.6); overflow-y: auto; }
+    #careersSuccess[hidden] { display: none; }
+    #careersSuccess > div { padding: 2rem 1.5rem; margin: auto; }
     body { font-family: Inter, system-ui, sans-serif; background-color: #f8fafc; }
     .school-gradient { background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%); }
     .glass-card {
