@@ -4,6 +4,7 @@
  */
 import type { Admission, CareerApplication, PaymentRecord, SeatSummaryRow } from '../types';
 import { daysAgo } from './exportUtils';
+import { localDateYmd } from './sanitize';
 
 /** Subjects the school is currently recruiting for (from the website's careers section). */
 export const NEEDED_SUBJECTS = ['maths', 'mathematics', 'science', 'physics', 'chemistry', 'biology', 'english', 'computer'];
@@ -86,30 +87,37 @@ export function careerFit(c: CareerApplication): FitResult {
 /** Turns admission fee data on admission records into read-only ledger rows. */
 export function admissionFeeRows(admissions: Admission[]): PaymentRecord[] {
   return admissions
-    .filter((a) => a.payment && Number(a.payment.amount) > 0)
-    .map((a) => ({
-      id: `ADM-FEE-${a.id}`,
-      type: 'admission' as const,
-      purpose: `Admission fee · ${a.id}`,
-      amount: Number(a.payment.amount) || 0,
-      currency: a.payment.currency || 'INR',
-      status:
-        a.payment.status === 'Paid'
-          ? ('Paid' as const)
-          : a.payment.status === 'Failed'
-            ? ('Failed' as const)
-            : a.payment.status === 'Free / Waived'
-              ? ('Cancelled' as const)
-              : ('Initiated' as const),
-      method: a.payment.method || '—',
-      reference: a.payment.reference,
-      source: 'admission-record' as const,
-      payer: { name: a.parent.fatherName || a.parent.motherName || a.student.fullName, email: a.parent.email, phone: a.parent.phone },
-      paidAt: a.payment.paidAt,
-      createdAt: a.submittedAt,
-      auditLog: [],
-      readOnly: true,
-    }));
+    .filter((a) => a.payment && (Number(a.payment.amountPaid) > 0 || Number(a.payment.amount) > 0))
+    .map((a) => {
+      const isPartialPaid = a.payment.status === 'Partially Paid' && Number(a.payment.amountPaid) > 0;
+      const effectiveAmount =
+        a.payment.status === 'Paid' || isPartialPaid
+          ? Number(a.payment.amountPaid ?? a.payment.amount) || 0
+          : Number(a.payment.amount) || 0;
+      return {
+        id: `ADM-FEE-${a.id}`,
+        type: 'admission' as const,
+        purpose: isPartialPaid ? `Admission fee (partial) · ${a.id}` : `Admission fee · ${a.id}`,
+        amount: effectiveAmount,
+        currency: a.payment.currency || 'INR',
+        status:
+          a.payment.status === 'Paid' || isPartialPaid
+            ? ('Paid' as const)
+            : a.payment.status === 'Failed'
+              ? ('Failed' as const)
+              : a.payment.status === 'Free / Waived'
+                ? ('Cancelled' as const)
+                : ('Initiated' as const),
+        method: a.payment.method || '—',
+        reference: a.payment.reference,
+        source: 'admission-record' as const,
+        payer: { name: a.parent.fatherName || a.parent.motherName || a.student.fullName, email: a.parent.email, phone: a.parent.phone },
+        paidAt: a.payment.paidAt,
+        createdAt: a.submittedAt,
+        auditLog: [],
+        readOnly: true,
+      };
+    });
 }
 
 export interface AttentionItem {
@@ -128,7 +136,7 @@ export function buildAttentionList(
   seats: SeatSummaryRow[] = []
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateYmd();
   const closed = (a: Admission) => ['Confirmed / Enrolled', 'Approved', 'Rejected'].includes(a.status);
 
   const untouched = admissions.filter((a) => (a.status === 'New Enquiry' || a.status === 'Pending') && daysAgo(a.submittedAt) >= 2);

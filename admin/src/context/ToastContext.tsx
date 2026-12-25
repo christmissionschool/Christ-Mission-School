@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import type { ToastItem, ToastVariant } from '../types';
@@ -11,8 +11,14 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
 
   const dismiss = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -20,12 +26,34 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (title: string, description?: string, variant: ToastVariant = 'success') => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.slice(-3), { id, title, description, variant }]);
-      window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
+        timersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4200);
+      timersRef.current.set(id, timer);
     },
     []
   );
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  // Any action that fails without its own error handling still tells the user why, instead of doing nothing
+  useEffect(() => {
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      const reason = event.reason as (Error & { status?: number }) | undefined;
+      if (!reason || reason.status === 401) return; // sign-out is announced separately
+      const message = reason instanceof Error ? reason.message : String(reason);
+      notify('Action failed', message || 'Something went wrong. Please try again.', 'error');
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+  }, [notify]);
 
   const iconMap: Record<ToastVariant, React.ReactNode> = {
     success: <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />,
@@ -46,7 +74,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+        className="fixed bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[100] flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none"
       >
         <AnimatePresence>
           {toasts.map((toast) => (

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Mail, MessageCircle, MessageSquare, Sparkles } from 'lucide-react';
 import type { Admission } from '../../types';
+import { copyText } from '../../lib/clipboard';
+import { normalizeWhatsAppDigits } from '../../lib/sanitize';
 
 interface SmartMessageTemplatesProps {
   admission: Admission;
@@ -91,8 +93,8 @@ export function SmartMessageTemplates({
   }, [activeTemplate]);
 
   const cleanPhone = (admission.parent.phone || '').replace(/[^\d+]/g, '');
-  const waDigits = cleanPhone.replace(/\D/g, '');
-  const waHref = `https://wa.me/${waDigits}?text=${encodeURIComponent(messageText)}`;
+  const waDigits = normalizeWhatsAppDigits(admission.parent.phone);
+  const waHref = waDigits ? `https://wa.me/${waDigits}?text=${encodeURIComponent(messageText)}` : '';
   const smsHref = `sms:${cleanPhone}?body=${encodeURIComponent(messageText)}`;
   const mailHref = `mailto:${admission.parent.email || ''}?subject=${encodeURIComponent(
     activeTemplate.subject
@@ -141,7 +143,7 @@ export function SmartMessageTemplates({
         <button
           type="button"
           onClick={() => {
-            navigator.clipboard.writeText(messageText);
+            void copyText(messageText);
             setCopied(true);
             setTimeout(() => setCopied(false), 1800);
             onSentAction('Copied', activeTemplate.label);
@@ -174,16 +176,18 @@ export function SmartMessageTemplates({
           </a>
         )}
 
-        <a
-          href={waHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => onSentAction('WhatsApp', activeTemplate.label)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-xs"
-        >
-          <MessageCircle className="h-3.5 w-3.5" />
-          WhatsApp
-        </a>
+        {waHref && (
+          <a
+            href={waHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onSentAction('WhatsApp', activeTemplate.label)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-xs"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            WhatsApp
+          </a>
+        )}
       </div>
     </div>
   );

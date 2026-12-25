@@ -23,18 +23,45 @@ export function SettingsPage() {
   const { notify } = useToast();
   const [saved, setSaved] = useState<SiteSettings | null>(null);
   const [draft, setDraft] = useState<SiteSettings | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
 
-  useEffect(() => {
+  function loadSettings() {
+    setLoadError('');
     settingsApi
       .get()
       .then((s) => {
         setSaved(s);
         setDraft(s);
       })
-      .catch((err) => notify('Could not load settings', err instanceof Error ? err.message : 'Please refresh.', 'error'));
-  }, [notify]);
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Please refresh.';
+        setLoadError(msg);
+        notify('Could not load settings', msg, 'error');
+      });
+  }
+
+  useEffect(() => {
+    loadSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (loadError) {
+    return (
+      <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center space-y-3">
+        <p className="text-sm font-semibold text-slate-900">Could not load site settings</p>
+        <p className="text-xs text-slate-500">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadSettings}
+          className="rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142845]"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!draft || !saved) {
     return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading settings…</div>;

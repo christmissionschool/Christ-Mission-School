@@ -1,3 +1,5 @@
+import { localDateYmd } from './sanitize';
+
 /** Shared CSV / Excel export helpers for admin tables. */
 
 export type Cell = string | number | null | undefined;
@@ -13,20 +15,29 @@ export function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function neutralizeFormula(raw: string): string {
+  // Defend against CSV / SpreadsheetML formula injection even when prefixed with whitespace or tabs
+  return /^[\s\t\r]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
+}
+
 function csvCell(cell: Cell): string {
-  let s = String(cell ?? '');
-  // Stop spreadsheet formula injection from user-submitted text
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  let s = neutralizeFormula(String(cell ?? ''));
   s = s.replace(/"/g, '""');
   return /[",\n\r]/.test(s) ? `"${s}"` : s;
 }
 
-function xmlCell(cell: Cell): string {
-  const isNum = typeof cell === 'number' && Number.isFinite(cell);
-  const text = String(cell ?? '')
+function escapeXml(raw: string): string {
+  return raw
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function xmlCell(cell: Cell): string {
+  const isNum = typeof cell === 'number' && Number.isFinite(cell);
+  const text = isNum ? String(cell) : escapeXml(neutralizeFormula(String(cell ?? '')));
   return `<Cell><Data ss:Type="${isNum ? 'Number' : 'String'}">${text}</Data></Cell>`;
 }
 
@@ -37,14 +48,15 @@ export function exportTable(
   headers: string[],
   rows: Cell[][]
 ) {
-  const date = new Date().toISOString().slice(0, 10);
+  const date = localDateYmd();
   if (format === 'csv') {
     // BOM so Excel shows ₹ and Hindi names correctly
     const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
     triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `${baseName}-${date}.csv`);
   } else {
+    const safeSheet = escapeXml(String(sheetName || 'Export').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Export');
     const xmlRows = [headers, ...rows].map((r) => `<Row>${r.map(xmlCell).join('')}</Row>`).join('');
-    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="${sheetName}"><Table>${xmlRows}</Table></Worksheet></Workbook>`;
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="${safeSheet}"><Table>${xmlRows}</Table></Worksheet></Workbook>`;
     triggerDownload(new Blob([xml], { type: 'application/vnd.ms-excel' }), `${baseName}-${date}.xls`);
   }
 }

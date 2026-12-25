@@ -6,6 +6,7 @@ interface ConfirmModalProps {
   open: boolean;
   title: string;
   description: string;
+  warningTitle?: string;
   warningItems?: string[];
   confirmLabel?: string;
   cancelLabel?: string;
@@ -19,6 +20,7 @@ export function ConfirmModal({
   open,
   title,
   description,
+  warningTitle = 'Currently referenced on live website content:',
   warningItems,
   confirmLabel = 'Confirm Delete',
   cancelLabel = 'Cancel',
@@ -77,7 +79,7 @@ export function ConfirmModal({
                 {warningItems && warningItems.length > 0 && (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
                     <p className="text-xs font-semibold text-amber-900">
-                      Currently referenced on live website content:
+                      {warningTitle}
                     </p>
                     <ul className="mt-1.5 space-y-1 text-xs text-amber-800 list-disc pl-4 max-h-28 overflow-y-auto">
                       {warningItems.map((item, idx) => (

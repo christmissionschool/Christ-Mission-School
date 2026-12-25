@@ -25,6 +25,7 @@ import { KpiSkeletonGrid, TableSkeleton } from '../components/ui/Skeletons';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { careerFit } from '../lib/smart';
 import { daysAgo, exportTable, formatDate } from '../lib/exportUtils';
+import { normalizeWhatsAppDigits } from '../lib/sanitize';
 
 export const CAREER_STATUSES: CareerStatus[] = [
   'New',
@@ -69,11 +70,6 @@ function FitPill({ score }: { score: number }) {
       {score}
     </span>
   );
-}
-
-function digits(phone: string) {
-  const d = String(phone || '').replace(/\D/g, '');
-  return d.length === 10 ? `91${d}` : d;
 }
 
 export function CareersPage() {
@@ -509,8 +505,8 @@ function CareerDrawer({
             {c.personal.mobile && (
               <a href={`tel:${c.personal.mobile}`} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Phone className="h-3.5 w-3.5" /> Call</a>
             )}
-            {c.personal.mobile && (
-              <a href={`https://wa.me/${digits(c.personal.mobile)}?text=${waText}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</a>
+            {normalizeWhatsAppDigits(c.personal.mobile) && (
+              <a href={`https://wa.me/${normalizeWhatsAppDigits(c.personal.mobile)}?text=${waText}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</a>
             )}
             {c.personal.email && (
               <a href={`mailto:${c.personal.email}?subject=${encodeURIComponent(`Your application to Christ Mission School (${c.id})`)}`} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Mail className="h-3.5 w-3.5" /> Email</a>

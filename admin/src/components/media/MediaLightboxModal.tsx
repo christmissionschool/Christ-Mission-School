@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ExternalLink, MapPin, Save, Trash2, X } from 'lucide-react';
 import type { MediaAsset, MediaCategory } from '../../types';
+import { safeUrl, safeVideoEmbedUrl } from '../../lib/sanitize';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 const CATEGORIES: MediaCategory[] = [
   'Campus',
@@ -31,6 +33,8 @@ export function MediaLightboxModal({
   const [showOnWebsite, setShowOnWebsite] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  useEscapeKey(Boolean(asset), onClose);
+
   useEffect(() => {
     if (!asset) return;
     setTitle(asset.title);
@@ -39,8 +43,6 @@ export function MediaLightboxModal({
     setCategory(asset.category);
     setShowOnWebsite(asset.showOnWebsite);
   }, [asset]);
-
-  if (!asset) return null;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -54,8 +56,12 @@ export function MediaLightboxModal({
     }
   }
 
+  const safeAssetUrl = asset ? safeUrl(asset.url, { allowHttp: true }) : '';
+  const safeEmbed = asset ? safeVideoEmbedUrl(asset.embedUrl || asset.url) : '';
+
   return (
     <AnimatePresence>
+      {asset && (
       <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
         <motion.div
           initial={{ opacity: 0 }}
@@ -74,25 +80,28 @@ export function MediaLightboxModal({
           <div className="lg:col-span-8 bg-slate-950 flex items-center justify-center p-4 min-h-[280px] max-h-[60vh] lg:max-h-[90vh]">
             {asset.type === 'image' ? (
               <img
-                src={asset.url}
+                src={safeAssetUrl || '/assets/homepage-hero-school.png'}
                 alt={asset.altText}
                 className="max-h-full max-w-full object-contain rounded-lg"
               />
             ) : asset.source === 'local' ? (
               <video
-                src={asset.url}
+                src={safeAssetUrl}
                 controls
                 className="max-h-full max-w-full rounded-lg bg-black"
               />
-            ) : (
+            ) : safeEmbed ? (
               <div className="aspect-video w-full">
                 <iframe
-                  src={asset.embedUrl || asset.url}
+                  src={safeEmbed}
                   title={asset.title}
                   className="h-full w-full rounded-lg"
+                  referrerPolicy="strict-origin-when-cross-origin"
                   allowFullScreen
                 />
               </div>
+            ) : (
+              <p className="text-xs text-slate-300">Video embed URL is not from a supported provider (YouTube/Vimeo).</p>
             )}
           </div>
 
@@ -198,14 +207,16 @@ export function MediaLightboxModal({
                 )}
               </div>
 
-              <a
-                href={asset.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:underline"
-              >
-                <ExternalLink className="h-3.5 w-3.5" /> Open original source URL
-              </a>
+              {safeAssetUrl && (
+                <a
+                  href={safeAssetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Open original source URL
+                </a>
+              )}
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
@@ -228,6 +239,7 @@ export function MediaLightboxModal({
           </form>
         </motion.div>
       </div>
+      )}
     </AnimatePresence>
   );
 }

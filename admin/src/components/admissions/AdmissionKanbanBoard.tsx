@@ -21,12 +21,14 @@ import {
 import type { Admission, AdmissionStatus } from '../../types';
 import { PaymentBadge } from '../ui/StatusBadge';
 import { isCallbackOverdue } from './SmartDeskPanel';
+import { normalizeWhatsAppDigits } from '../../lib/sanitize';
 
 interface KanbanColumnDef {
   id: AdmissionStatus;
   title: string;
   accent: string;
   headerBg: string;
+  requiresApprove?: boolean;
   matches: (status: AdmissionStatus) => boolean;
 }
 
@@ -53,6 +55,13 @@ const KANBAN_COLUMNS: KanbanColumnDef[] = [
     matches: (s) => s === 'Under Review',
   },
   {
+    id: 'Documents Required',
+    title: 'Documents Required',
+    accent: 'border-t-orange-500',
+    headerBg: 'bg-orange-50/70 text-orange-900',
+    matches: (s) => s === 'Documents Required',
+  },
+  {
     id: 'Interview Scheduled',
     title: 'Interview Scheduled',
     accent: 'border-t-indigo-500',
@@ -60,10 +69,18 @@ const KANBAN_COLUMNS: KanbanColumnDef[] = [
     matches: (s) => s === 'Interview Scheduled',
   },
   {
+    id: 'Waitlisted',
+    title: 'Waitlisted',
+    accent: 'border-t-slate-500',
+    headerBg: 'bg-slate-100 text-slate-800',
+    matches: (s) => s === 'Waitlisted',
+  },
+  {
     id: 'Confirmed / Enrolled',
     title: 'Confirmed / Enrolled',
     accent: 'border-t-emerald-500',
     headerBg: 'bg-emerald-50/70 text-emerald-900',
+    requiresApprove: true,
     matches: (s) => s === 'Confirmed / Enrolled' || s === 'Approved',
   },
   {
@@ -71,6 +88,7 @@ const KANBAN_COLUMNS: KanbanColumnDef[] = [
     title: 'Rejected',
     accent: 'border-t-rose-500',
     headerBg: 'bg-rose-50/70 text-rose-900',
+    requiresApprove: true,
     matches: (s) => s === 'Rejected',
   },
 ];
@@ -98,6 +116,7 @@ function formatFollowUpLabel(raw?: string): string {
 interface KanbanCardContentProps {
   adm: Admission;
   isDragging?: boolean;
+  canApprove?: boolean;
   onSelect: (id: string) => void;
   onQuickConfirm: (adm: Admission) => void;
 }
@@ -105,6 +124,7 @@ interface KanbanCardContentProps {
 function KanbanCardContent({
   adm,
   isDragging = false,
+  canApprove = true,
   onSelect,
   onQuickConfirm,
 }: KanbanCardContentProps) {
@@ -112,7 +132,7 @@ function KanbanCardContent({
   const isConfirmed = adm.status === 'Confirmed / Enrolled' || adm.status === 'Approved';
   const overdue = isCallbackOverdue(adm);
   const cleanPhone = (adm.parent.phone || '').replace(/[^\d+]/g, '');
-  const waDigits = cleanPhone.replace(/^\+/, '');
+  const waDigits = normalizeWhatsAppDigits(adm.parent.phone);
   const waMsg = encodeURIComponent(
     `Hello ${adm.parent.fatherName || 'Parent'}, Christ Mission School Admissions Office regarding ${adm.student.fullName} (${adm.id}, ${adm.student.classApplying}).`
   );
@@ -163,7 +183,7 @@ function KanbanCardContent({
         </p>
         <p className="text-[10px] text-slate-500 flex items-center justify-between gap-1">
           <span className="truncate">{adm.parent.phone || '—'}</span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[9.5px] font-medium text-slate-500 shrink-0">
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-500 shrink-0">
             {adm.enquiryType === 'Walk-in Enquiry'
               ? 'Walk-in'
               : adm.enquiryType === 'Phone / WhatsApp Enquiry'
@@ -226,7 +246,7 @@ function KanbanCardContent({
           )}
         </div>
 
-        {!isConfirmed && adm.status !== 'Rejected' && (
+        {canApprove && !isConfirmed && adm.status !== 'Rejected' && (
           <button
             type="button"
             onClick={() => onQuickConfirm(adm)}
@@ -243,15 +263,22 @@ function KanbanCardContent({
 
 function DraggableKanbanCard({
   adm,
+  canEdit,
+  canApprove,
   onSelect,
   onQuickConfirm,
 }: {
   adm: Admission;
+  canEdit: boolean;
+  canApprove: boolean;
   onSelect: (id: string) => void;
   onQuickConfirm: (adm: Admission) => void;
 }) {
+  const isDecisionLocked =
+    !canApprove && ['Confirmed / Enrolled', 'Approved', 'Rejected'].includes(adm.status);
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: adm.id,
+    disabled: !canEdit || isDecisionLocked,
   });
 
   const style = transform
@@ -266,7 +293,12 @@ function DraggableKanbanCard({
       {...attributes}
       className={isDragging ? 'opacity-35' : ''}
     >
-      <KanbanCardContent adm={adm} onSelect={onSelect} onQuickConfirm={onQuickConfirm} />
+      <KanbanCardContent
+        adm={adm}
+        canApprove={canApprove}
+        onSelect={onSelect}
+        onQuickConfirm={onQuickConfirm}
+      />
     </div>
   );
 }
@@ -274,15 +306,22 @@ function DraggableKanbanCard({
 function DroppableKanbanColumn({
   column,
   items,
+  canEdit,
+  canApprove,
   onSelect,
   onQuickConfirm,
 }: {
   column: KanbanColumnDef;
   items: Admission[];
+  canEdit: boolean;
+  canApprove: boolean;
   onSelect: (id: string) => void;
   onQuickConfirm: (adm: Admission) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: column.id });
+  const { setNodeRef, isOver } = useDroppable({
+    id: column.id,
+    disabled: !canEdit || (Boolean(column.requiresApprove) && !canApprove),
+  });
 
   return (
     <div
@@ -312,6 +351,8 @@ function DroppableKanbanColumn({
             <DraggableKanbanCard
               key={adm.id}
               adm={adm}
+              canEdit={canEdit}
+              canApprove={canApprove}
               onSelect={onSelect}
               onQuickConfirm={onQuickConfirm}
             />
@@ -324,6 +365,8 @@ function DroppableKanbanColumn({
 
 interface AdmissionKanbanBoardProps {
   admissions: Admission[];
+  canEdit?: boolean;
+  canApprove?: boolean;
   onMoveStatus: (id: string, nextStatus: AdmissionStatus) => Promise<void>;
   onSelect: (id: string) => void;
   onQuickConfirm: (adm: Admission) => void;
@@ -331,6 +374,8 @@ interface AdmissionKanbanBoardProps {
 
 export function AdmissionKanbanBoard({
   admissions,
+  canEdit = true,
+  canApprove = true,
   onMoveStatus,
   onSelect,
   onQuickConfirm,
@@ -363,6 +408,7 @@ export function AdmissionKanbanBoard({
 
   function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
+    if (!canEdit) return;
     const { active, over } = event;
     if (!over) return;
     const targetStatus = String(over.id) as AdmissionStatus;
@@ -370,6 +416,7 @@ export function AdmissionKanbanBoard({
     if (!dragged) return;
     const targetCol = KANBAN_COLUMNS.find((c) => c.id === targetStatus);
     if (!targetCol || targetCol.matches(dragged.status)) return;
+    if (targetCol.requiresApprove && !canApprove) return;
     void onMoveStatus(dragged.id, targetStatus);
   }
 
@@ -391,6 +438,8 @@ export function AdmissionKanbanBoard({
               key={col.id}
               column={col}
               items={items}
+              canEdit={canEdit}
+              canApprove={canApprove}
               onSelect={onSelect}
               onQuickConfirm={onQuickConfirm}
             />

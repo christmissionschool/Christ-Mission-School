@@ -9,6 +9,8 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { KpiSkeletonGrid, TableSkeleton } from '../components/ui/Skeletons';
 import { admissionFeeRows } from '../lib/smart';
 import { exportTable, formatDate, formatINR } from '../lib/exportUtils';
+import { escapeHtml, localDateYmd } from '../lib/sanitize';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 const TYPE_LABEL: Record<PaymentType, string> = {
   admission: 'Admission fee',
@@ -31,9 +33,9 @@ const STATUS_STYLE: Record<LedgerStatus, string> = {
   Cancelled: 'bg-slate-100 text-slate-500 border-slate-200',
 };
 
-/** Rows counted in money totals: admission fees come from admission records, everything else from the ledger. */
+/** Rows counted in money totals: admission fees come from admission records or manual offline ledger entries; gateway/admin_entry rows are excluded to prevent double counting. */
 export function countsTowardTotals(p: PaymentRecord) {
-  return p.status === 'Paid' && (p.type !== 'admission' || p.source === 'admission-record');
+  return p.status === 'Paid' && (p.type !== 'admission' || p.source === 'admission-record' || p.source === 'offline');
 }
 
 export function PaymentsPage() {
@@ -88,7 +90,7 @@ export function PaymentsPage() {
 
   const totals = useMemo(() => {
     const sum = (list: PaymentRecord[]) => list.filter(countsTowardTotals).reduce((s, p) => s + p.amount, 0);
-    const thisMonth = new Date().toISOString().slice(0, 7);
+    const thisMonth = localDateYmd().slice(0, 7);
     const donations = rows.filter((p) => p.type === 'donation');
     return {
       all: sum(rows),
@@ -103,7 +105,7 @@ export function PaymentsPage() {
   }, [rows, filtered]);
 
   const monthly = useMemo(() => {
-    const months: { key: string; label: string; admission: number; careers: number; donation: number }[] = [];
+    const months: { key: string; label: string; admission: number; careers: number; donation: number; other: number }[] = [];
     const d = new Date();
     d.setDate(1);
     for (let i = 5; i >= 0; i--) {
@@ -114,11 +116,12 @@ export function PaymentsPage() {
         admission: 0,
         careers: 0,
         donation: 0,
+        other: 0,
       });
     }
     rows.filter(countsTowardTotals).forEach((p) => {
       const bucket = months.find((m) => m.key === (p.paidAt || p.createdAt).slice(0, 7));
-      if (bucket && p.type !== 'other') bucket[p.type] += p.amount;
+      if (bucket) bucket[p.type] += p.amount;
     });
     return months;
   }, [rows]);
@@ -224,7 +227,8 @@ export function PaymentsPage() {
               <Legend formatter={(v) => TYPE_LABEL[v as PaymentType] || v} wrapperStyle={{ fontSize: 12 }} />
               <Bar dataKey="admission" stackId="a" fill={TYPE_COLOR.admission} />
               <Bar dataKey="careers" stackId="a" fill={TYPE_COLOR.careers} />
-              <Bar dataKey="donation" stackId="a" fill={TYPE_COLOR.donation} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="donation" stackId="a" fill={TYPE_COLOR.donation} />
+              <Bar dataKey="other" stackId="a" fill={TYPE_COLOR.other} radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -232,13 +236,13 @@ export function PaymentsPage() {
 
       <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 pt-3">
-          {(['ALL', 'admission', 'careers', 'donation'] as const).map((t) => (
+          {(['ALL', 'admission', 'careers', 'donation', 'other'] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
               className={`rounded-t-lg px-3 py-2 text-xs font-semibold ${tab === t ? 'border-b-2 border-[#1E3A5F] text-[#1E3A5F]' : 'text-slate-500 hover:text-slate-800'}`}
             >
-              {t === 'ALL' ? 'All' : TYPE_LABEL[t] + 's'}
+              {t === 'ALL' ? 'All' : t === 'other' ? 'Other' : TYPE_LABEL[t] + 's'}
             </button>
           ))}
         </div>
@@ -330,6 +334,7 @@ export function PaymentsPage() {
 }
 
 function PaymentDrawer({ p, onClose, onUpdate }: { p: PaymentRecord; onClose: () => void; onUpdate: (patch: Parameters<typeof paymentsApi.update>[1]) => void }) {
+  useEscapeKey(true, onClose);
   const [notes, setNotes] = useState(p.notes || '');
   const [reference, setReference] = useState(p.reference || '');
   useEffect(() => {
@@ -340,8 +345,8 @@ function PaymentDrawer({ p, onClose, onUpdate }: { p: PaymentRecord; onClose: ()
   function printReceipt() {
     const w = window.open('', '_blank', 'width=700,height=800');
     if (!w) return;
-    const esc = (s: string) => String(s || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string);
-    w.document.write(`<!DOCTYPE html><html><head><title>Receipt ${esc(p.id)}</title>
+    try { w.opener = null; } catch { /* ignore */ }
+    w.document.write(`<!DOCTYPE html><html><head><title>Receipt ${escapeHtml(p.id)}</title>
       <style>body{font-family:Georgia,serif;max-width:560px;margin:40px auto;color:#0B1B3E}h1{font-size:22px;margin:0}
       .sub{color:#555;font-size:13px}table{width:100%;border-collapse:collapse;margin-top:24px;font-family:Arial,sans-serif;font-size:14px}
       td{padding:8px;border-bottom:1px solid #ddd}td:first-child{color:#555;width:40%}.amt{font-size:20px;font-weight:bold}
@@ -349,12 +354,12 @@ function PaymentDrawer({ p, onClose, onUpdate }: { p: PaymentRecord; onClose: ()
       <h1>Christ Mission School</h1><div class="sub">Mirganj, Purnea, Bihar – 854304 · cmsmirganj@gmail.com</div>
       <h2 style="font-size:16px;margin-top:28px">${p.type === 'donation' ? 'Donation Receipt' : 'Payment Receipt'}</h2>
       <table>
-      <tr><td>Receipt no.</td><td>${esc(p.id)}</td></tr>
-      <tr><td>Date</td><td>${esc(formatDate(p.paidAt || p.createdAt))}</td></tr>
-      <tr><td>Received from</td><td>${esc(p.payer.name)}</td></tr>
-      <tr><td>Purpose</td><td>${esc(p.purpose)}</td></tr>
-      <tr><td>Method</td><td>${esc(p.method)}${p.reference ? ' · Ref ' + esc(p.reference) : ''}</td></tr>
-      <tr><td>Amount</td><td class="amt">${esc(formatINR(p.amount))}</td></tr>
+      <tr><td>Receipt no.</td><td>${escapeHtml(p.id)}</td></tr>
+      <tr><td>Date</td><td>${escapeHtml(formatDate(p.paidAt || p.createdAt))}</td></tr>
+      <tr><td>Received from</td><td>${escapeHtml(p.payer.name)}</td></tr>
+      <tr><td>Purpose</td><td>${escapeHtml(p.purpose)}</td></tr>
+      <tr><td>Method</td><td>${escapeHtml(p.method)}${p.reference ? ' · Ref ' + escapeHtml(p.reference) : ''}</td></tr>
+      <tr><td>Amount</td><td class="amt">${escapeHtml(formatINR(p.amount))}</td></tr>
       </table>
       <p class="foot">Thank you for your support. "Serving the Lord through Education"</p>
       <script>window.onload=function(){window.print()}<\/script></body></html>`);
@@ -442,6 +447,7 @@ function PaymentDrawer({ p, onClose, onUpdate }: { p: PaymentRecord; onClose: ()
 }
 
 function OfflinePaymentModal({ onClose, onSaved }: { onClose: () => void; onSaved: (p: PaymentRecord) => void }) {
+  useEscapeKey(true, onClose);
   const { notify } = useToast();
   const [form, setForm] = useState({
     type: 'donation' as PaymentType,
@@ -453,7 +459,7 @@ function OfflinePaymentModal({ onClose, onSaved }: { onClose: () => void; onSave
     phone: '',
     email: '',
     notes: '',
-    paidAt: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10),
+    paidAt: localDateYmd(),
   });
   const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });

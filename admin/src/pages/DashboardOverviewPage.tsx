@@ -45,6 +45,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { KpiSkeletonGrid, TableSkeleton } from '../components/ui/Skeletons';
 import { admissionFeeRows, buildAttentionList, careerFit } from '../lib/smart';
 import { daysAgo, formatINR } from '../lib/exportUtils';
+import { localDateYmd } from '../lib/sanitize';
 import { countsTowardTotals } from './PaymentsPage';
 
 const PIPELINE: { status: Admission['status']; color: string }[] = [
@@ -59,7 +60,7 @@ const PIPELINE: { status: Admission['status']; color: string }[] = [
   { status: 'Confirmed / Enrolled', color: '#047857' },
   { status: 'Rejected', color: '#E11D48' },
 ];
-const MONEY_COLORS: Record<string, string> = { Admission: '#1E3A5F', Careers: '#0D9488', Donations: '#D4AF37' };
+const MONEY_COLORS: Record<string, string> = { Admission: '#1E3A5F', Careers: '#0D9488', Donations: '#D4AF37', Other: '#94A3B8' };
 
 const TONE: Record<string, { box: string; icon: ReactNode }> = {
   urgent: { box: 'border-rose-200 bg-rose-50', icon: <AlertTriangle className="h-4 w-4 text-rose-600" /> },
@@ -115,7 +116,7 @@ export function DashboardOverviewPage() {
 
   const stats = useMemo(() => {
     const paid = payments.filter(countsTowardTotals);
-    const month = new Date().toISOString().slice(0, 7);
+    const month = localDateYmd().slice(0, 7);
     const sumType = (t: PaymentRecord['type']) => paid.filter((p) => p.type === t).reduce((s, p) => s + p.amount, 0);
     const decided = admissions.filter((a) => ['Approved', 'Confirmed / Enrolled', 'Rejected'].includes(a.status));
     const won = admissions.filter((a) => a.status === 'Approved' || a.status === 'Confirmed / Enrolled');
@@ -131,6 +132,7 @@ export function DashboardOverviewPage() {
         { name: 'Admission', value: sumType('admission') },
         { name: 'Careers', value: sumType('careers') },
         { name: 'Donations', value: sumType('donation') },
+        { name: 'Other', value: sumType('other') },
       ].filter((m) => m.value > 0),
       donationCount: paid.filter((p) => p.type === 'donation').length,
       jobsNew: careers.filter((c) => c.status === 'New').length,

@@ -85,7 +85,7 @@ export function LifeAtCmsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href="/life-at-cms.html#campus-moments" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <a href="/life-at-cms.html#campus-moments" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             <ExternalLink className="h-3.5 w-3.5" /> View public page
           </a>
           <button

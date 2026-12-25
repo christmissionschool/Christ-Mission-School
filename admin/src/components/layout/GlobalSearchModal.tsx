@@ -13,32 +13,41 @@ import {
 } from 'lucide-react';
 import { admissionsApi, careersApi, mediaApi, newsApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
-import type { Admission, CareerApplication, MediaAsset, NewsPost } from '../../types';
+import type { Admission, CareerApplication, MediaAsset, NewsPost, PermissionKey } from '../../types';
 
 interface GlobalSearchModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-const MODULE_LINKS = [
+const MODULE_LINKS: Array<{
+  label: string;
+  sub: string;
+  to: string;
+  icon: string;
+  superOnly: boolean;
+  permission?: PermissionKey;
+}> = [
   { label: 'Dashboard Overview', sub: 'Quick stats and recent school activity', to: '/', icon: 'overview', superOnly: true },
-  { label: 'Admission Monitoring', sub: 'Pipeline, KPIs, interviews & CSV export', to: '/admissions', icon: 'admissions', superOnly: false },
+  { label: 'Admission Monitoring', sub: 'Pipeline, KPIs, interviews & CSV export', to: '/admissions', icon: 'admissions', superOnly: false, permission: 'admissions.view' },
+  { label: 'Confirmed Enrollments', sub: 'Protected directory of confirmed & approved students with printable profiles', to: '/confirmed-students', icon: 'admissions', superOnly: false, permission: 'admissions.view' },
   { label: 'Admission Form Editor & Sessions', sub: 'Academic year, grades, drag-and-drop fields & fees', to: '/admissions/form-editor', icon: 'admissions', superOnly: true },
   { label: 'Job Applications', sub: 'Teacher & staff applicants, smart fit scores, export', to: '/careers', icon: 'admissions', superOnly: true },
   { label: 'Payments & Donations', sub: 'Fees, donations, offline receipts & export', to: '/payments', icon: 'overview', superOnly: true },
   { label: 'Web Control (Page Builder)', sub: 'Canva-style visual drag-and-drop editor', to: '/web-control', icon: 'web', superOnly: true },
   { label: 'Media Manager', sub: 'School photos, videos & embeds', to: '/media', icon: 'media', superOnly: true },
-  { label: 'News & Events', sub: 'Circulars, events & the public News page', to: '/news', icon: 'news', superOnly: false },
-  { label: 'Life at CMS', sub: 'Pictures, activities & events for the Life at CMS page', to: '/life-at-cms', icon: 'media', superOnly: false },
+  { label: 'News & Events', sub: 'Circulars, events & the public News page', to: '/news', icon: 'news', superOnly: false, permission: 'content.edit' },
+  { label: 'Life at CMS', sub: 'Pictures, activities & events for the Life at CMS page', to: '/life-at-cms', icon: 'media', superOnly: false, permission: 'content.edit' },
   { label: 'Social Media & Integrations', sub: 'Instagram, WhatsApp widget, Facebook & more', to: '/social-links', icon: 'social', superOnly: true },
-  { label: 'Staff & Admin Accounts', sub: 'Manage Super Admin & Admission Admin roles', to: '/users', icon: 'overview', superOnly: true },
+  { label: 'Staff & Admin Accounts', sub: 'Manage Super Admin & Admin roles', to: '/users', icon: 'overview', superOnly: true },
   { label: 'Activity Log', sub: 'Who changed what and when, with export', to: '/audit-log', icon: 'overview', superOnly: true },
   { label: 'Payment Gateway', sub: 'Set up online fee payments without code', to: '/payment-gateway', icon: 'overview', superOnly: true },
   { label: 'Site Settings', sub: 'Maintenance mode, admissions open/closed, contact details', to: '/settings', icon: 'overview', superOnly: true },
+  { label: 'My Profile & Password', sub: 'Update your profile photo and change password', to: '/profile', icon: 'overview', superOnly: false },
 ];
 
 export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, can } = useAuth();
   const navigate = useNavigate();
   useEscapeKey(open, onClose);
   const [query, setQuery] = useState('');
@@ -47,19 +56,34 @@ export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
   const [media, setMedia] = useState<MediaAsset[]>([]);
   const [careers, setCareers] = useState<CareerApplication[]>([]);
 
+  const canViewAdmissions = isSuperAdmin || can('admissions.view');
+  const canEditContent = isSuperAdmin || can('content.edit');
+
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setQuery('');
-    admissionsApi.list().then(setAdmissions).catch(() => {});
-    newsApi.list().then(setNews).catch(() => {});
+    if (canViewAdmissions) {
+      admissionsApi.list().then((d) => { if (!cancelled) setAdmissions(d); }).catch(() => {});
+    } else {
+      setAdmissions([]);
+    }
+    if (canEditContent) {
+      newsApi.list().then((d) => { if (!cancelled) setNews(d); }).catch(() => {});
+    } else {
+      setNews([]);
+    }
     if (isSuperAdmin) {
-      careersApi.list().then(setCareers).catch(() => {});
-      mediaApi.list().then(setMedia).catch(() => {});
+      careersApi.list().then((d) => { if (!cancelled) setCareers(d); }).catch(() => {});
+      mediaApi.list().then((d) => { if (!cancelled) setMedia(d); }).catch(() => {});
     } else {
       setMedia([]);
       setCareers([]);
     }
-  }, [open, isSuperAdmin]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isSuperAdmin, canViewAdmissions, canEditContent]);
 
   const q = query.trim().toLowerCase();
 
@@ -67,10 +91,10 @@ export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
     () =>
       MODULE_LINKS.filter(
         (m) =>
-          (isSuperAdmin || !m.superOnly) &&
+          (isSuperAdmin || (!m.superOnly && (!m.permission || can(m.permission)))) &&
           (!q || m.label.toLowerCase().includes(q) || m.sub.toLowerCase().includes(q))
       ),
-    [q, isSuperAdmin]
+    [q, isSuperAdmin, can]
   );
 
   const matchedAdmissions = useMemo(() => {

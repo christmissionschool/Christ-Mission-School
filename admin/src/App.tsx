@@ -1,26 +1,75 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { AdminLayout } from './components/layout/AdminLayout';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardOverviewPage } from './pages/DashboardOverviewPage';
-import { AdmissionsPage } from './pages/AdmissionsPage';
-import { AdmissionFormEditorPage } from './pages/AdmissionFormEditorPage';
-import { WebControlPage } from './pages/WebControlPage';
-import { MediaManagerPage } from './pages/MediaManagerPage';
-import { NewsManagerPage } from './pages/NewsManagerPage';
-import { SocialLinksPage } from './pages/SocialLinksPage';
-import { StaffUsersPage } from './pages/StaffUsersPage';
-import { CareersPage } from './pages/CareersPage';
-import { PaymentsPage } from './pages/PaymentsPage';
-import { LifeAtCmsPage } from './pages/LifeAtCmsPage';
-import { AuditLogPage } from './pages/AuditLogPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { PaymentGatewayPage } from './pages/PaymentGatewayPage';
-import { PaymentGatewayConfigPage } from './pages/PaymentGatewayConfigPage';
-import { ProfilePage } from './pages/ProfilePage';
 import type { PermissionKey } from './types';
+
+// Lazy-load admin pages so initial bundle (especially /admin/login) stays small and fast
+const DashboardOverviewPage = lazy(() => import('./pages/DashboardOverviewPage').then((m) => ({ default: m.DashboardOverviewPage })));
+const AdmissionsPage = lazy(() => import('./pages/AdmissionsPage').then((m) => ({ default: m.AdmissionsPage })));
+const ConfirmedStudentsPage = lazy(() => import('./pages/ConfirmedStudentsPage').then((m) => ({ default: m.ConfirmedStudentsPage })));
+const ConfirmedStudentProfilePage = lazy(() => import('./pages/ConfirmedStudentProfilePage').then((m) => ({ default: m.ConfirmedStudentProfilePage })));
+const AdmissionFormEditorPage = lazy(() => import('./pages/AdmissionFormEditorPage').then((m) => ({ default: m.AdmissionFormEditorPage })));
+const WebControlPage = lazy(() => import('./pages/WebControlPage').then((m) => ({ default: m.WebControlPage })));
+const MediaManagerPage = lazy(() => import('./pages/MediaManagerPage').then((m) => ({ default: m.MediaManagerPage })));
+const NewsManagerPage = lazy(() => import('./pages/NewsManagerPage').then((m) => ({ default: m.NewsManagerPage })));
+const SocialLinksPage = lazy(() => import('./pages/SocialLinksPage').then((m) => ({ default: m.SocialLinksPage })));
+const StaffUsersPage = lazy(() => import('./pages/StaffUsersPage').then((m) => ({ default: m.StaffUsersPage })));
+const CareersPage = lazy(() => import('./pages/CareersPage').then((m) => ({ default: m.CareersPage })));
+const PaymentsPage = lazy(() => import('./pages/PaymentsPage').then((m) => ({ default: m.PaymentsPage })));
+const LifeAtCmsPage = lazy(() => import('./pages/LifeAtCmsPage').then((m) => ({ default: m.LifeAtCmsPage })));
+const AuditLogPage = lazy(() => import('./pages/AuditLogPage').then((m) => ({ default: m.AuditLogPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const PaymentGatewayPage = lazy(() => import('./pages/PaymentGatewayPage').then((m) => ({ default: m.PaymentGatewayPage })));
+const AdmissionEntryPage = lazy(() => import('./pages/AdmissionEntryPage').then((m) => ({ default: m.AdmissionEntryPage })));
+const PaymentGatewayConfigPage = lazy(() => import('./pages/PaymentGatewayConfigPage').then((m) => ({ default: m.PaymentGatewayConfigPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'An unexpected rendering error occurred.' };
+  }
+  componentDidCatch(error: Error) {
+    console.error('Admin Console ErrorBoundary caught:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
+          <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm space-y-4">
+            <h1 className="font-display text-2xl font-bold text-[#1E3A5F]">Something went wrong</h1>
+            <p className="text-xs text-slate-600">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center justify-center rounded-xl bg-[#1E3A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#142845]"
+            >
+              Reload Admin Console
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function PageFallback() {
+  return (
+    <div className="flex h-64 items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#1E3A5F]/20 border-t-[#1E3A5F]" />
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -44,7 +93,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * Strict RBAC route guard: blocks Admission Admin from accessing any Super Admin route
+ * Strict RBAC route guard: blocks Admin from accessing any Super Admin route
  * and immediately redirects them to /admin/admissions.
  */
 function SuperAdminOnly({
@@ -103,10 +152,12 @@ function FallbackRedirect() {
 
 export function App() {
   return (
-    <ToastProvider>
-      <AuthProvider>
-        <BrowserRouter basename="/admin">
-          <Routes>
+    <AppErrorBoundary>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter basename="/admin">
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
             <Route path="/login" element={<PublicOnlyLogin />} />
             <Route
               path="/"
@@ -124,9 +175,7 @@ export function App() {
                   </SuperAdminOnly>
                 }
               />
-              <Route path="admissions" element={<AdmissionsPage />} />
-              <Route path="admissions/:applicantId" element={<AdmissionsPage />} />
-              <Route path="profile" element={<ProfilePage />} />
+              <Route path="admissions/entry" element={<AdmissionEntryPage />} />
               <Route
                 path="admissions/form-editor"
                 element={
@@ -135,6 +184,12 @@ export function App() {
                   </SuperAdminOnly>
                 }
               />
+              <Route path="admissions" element={<AdmissionsPage />}>
+                <Route path=":applicantId" element={null} />
+              </Route>
+              <Route path="confirmed-students" element={<ConfirmedStudentsPage />} />
+              <Route path="confirmed-students/:studentId" element={<ConfirmedStudentProfilePage />} />
+              <Route path="profile" element={<ProfilePage />} />
               <Route
                 path="careers"
                 element={
@@ -167,7 +222,7 @@ export function App() {
                   </SuperAdminOnly>
                 }
               />
-              {/* News and Life at CMS: Super Admin and Admission Admin */}
+              {/* News and Life at CMS: Super Admin and Admin */}
               <Route
                 path="news"
                 element={
@@ -234,10 +289,12 @@ export function App() {
               />
             </Route>
             <Route path="*" element={<FallbackRedirect />} />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
-    </ToastProvider>
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </AppErrorBoundary>
   );
 }
 

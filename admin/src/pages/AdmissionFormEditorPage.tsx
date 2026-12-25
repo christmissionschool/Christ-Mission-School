@@ -43,12 +43,14 @@ export function AdmissionFormEditorPage() {
   const [draft, setDraft] = useState<AdmissionFormSession | null>(null);
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [activeTab, setActiveTab] = useState<EditorTab>('session');
   const [previewMode, setPreviewMode] = useState<PreviewMode>('off');
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [togglingPayment, setTogglingPayment] = useState(false);
+  const [mutatingSession, setMutatingSession] = useState(false);
 
   // Modals
   const [newSessionModal, setNewSessionModal] = useState(false);
@@ -58,7 +60,9 @@ export function AdmissionFormEditorPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deleteSessionConfirm, setDeleteSessionConfirm] = useState(false);
 
-  useEffect(() => {
+  function loadConfig() {
+    setLoading(true);
+    setLoadError('');
     admissionFormApi
       .getConfig()
       .then((cfg) => {
@@ -68,8 +72,34 @@ export function AdmissionFormEditorPage() {
         const found = cfg.sessions.find((s) => s.id === initialId) || cfg.sessions[0] || null;
         setDraft(found ? JSON.parse(JSON.stringify(found)) : null);
       })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Could not load admission form configuration.';
+        setLoadError(msg);
+        notify('Could not load form editor', msg, 'error');
+      })
       .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadConfig();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (loadError) {
+    return (
+      <div className="max-w-xl mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center space-y-3">
+        <p className="text-sm font-semibold text-slate-900">Could not load Admission Form Editor</p>
+        <p className="text-xs text-slate-500">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadConfig}
+          className="rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142845]"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (loading || !store || !draft) {
     return (
@@ -123,6 +153,8 @@ export function AdmissionFormEditorPage() {
                 submission: JSON.parse(JSON.stringify(refreshed.submission)),
                 schemaStatus: refreshed.schemaStatus,
                 lastPublishedAt: refreshed.lastPublishedAt,
+                // keep in step with the server so the next Save is not mistaken for a conflicting edit
+                lastSavedAt: refreshed.lastSavedAt,
               }
             : refreshed
         );
@@ -134,6 +166,8 @@ export function AdmissionFormEditorPage() {
           : 'All fee sections are now hidden on the public Admission Form. Submissions save directly as "Submitted (No Fee Required)".',
         nextEnabled ? 'success' : 'info'
       );
+    } catch (err) {
+      notify('Payment toggle failed', err instanceof Error ? err.message : 'Please try again.', 'error');
     } finally {
       setTogglingPayment(false);
     }
@@ -157,6 +191,8 @@ export function AdmissionFormEditorPage() {
                 submission: JSON.parse(JSON.stringify(refreshed.submission)),
                 schemaStatus: refreshed.schemaStatus,
                 lastPublishedAt: refreshed.lastPublishedAt,
+                // keep in step with the server so the next Save is not mistaken for a conflicting edit
+                lastSavedAt: refreshed.lastSavedAt,
               }
             : refreshed
         );
@@ -166,6 +202,8 @@ export function AdmissionFormEditorPage() {
         'Super Admin fee & gateway settings are now live on the public Admission Form and Checkout page.',
         'success'
       );
+    } catch (err) {
+      notify('Could not apply payment settings', err instanceof Error ? err.message : 'Please try again.', 'error');
     } finally {
       setTogglingPayment(false);
     }
@@ -198,6 +236,8 @@ export function AdmissionFormEditorPage() {
       if (refreshed) setDraft(JSON.parse(JSON.stringify(refreshed)));
       setDirty(false);
       notify('Draft saved', `Saved draft changes for session ${draft.academicYear}.`, 'info');
+    } catch (err) {
+      notify('Save failed', err instanceof Error ? err.message : 'Could not save draft.', 'error');
     } finally {
       setSaving(false);
     }
@@ -222,74 +262,106 @@ export function AdmissionFormEditorPage() {
         `Version ${refreshed?.version || draft.version} for ${draft.academicYear} is now synced to the public website and Admission Monitoring.`,
         'success'
       );
+    } catch (e) {
+      notify('Publish failed', e instanceof Error ? e.message : 'Could not publish form.', 'error');
     } finally {
       setPublishing(false);
     }
   }
 
   async function handleActivateSession() {
-    if (!draft) return;
-    const updatedStore = await admissionFormApi.activateSession(draft.id);
-    setStore(updatedStore);
-    const refreshed = updatedStore.sessions.find((s) => s.id === draft.id);
-    if (refreshed) setDraft(JSON.parse(JSON.stringify(refreshed)));
-    notify(
-      'Active Session Switched',
-      `${draft.academicYear} is now the active academic session on the live admission form.`,
-      'success'
-    );
+    if (!draft || mutatingSession) return;
+    setMutatingSession(true);
+    try {
+      const updatedStore = await admissionFormApi.activateSession(draft.id);
+      setStore(updatedStore);
+      const refreshed = updatedStore.sessions.find((s) => s.id === draft.id);
+      if (refreshed) setDraft(JSON.parse(JSON.stringify(refreshed)));
+      notify(
+        'Active Session Switched',
+        `${draft.academicYear} is now the active academic session on the live admission form.`,
+        'success'
+      );
+    } catch (err) {
+      notify('Switch failed', err instanceof Error ? err.message : 'Could not activate session.', 'error');
+    } finally {
+      setMutatingSession(false);
+    }
   }
 
   async function handleCreateSession(e: React.FormEvent) {
     e.preventDefault();
-    if (!newYear.trim()) return;
-    const res = await admissionFormApi.createSession({
-      academicYear: newYear.trim(),
-      applicationIdPrefix: newPrefix.trim() || `CMS-${newYear.trim().slice(0, 4)}-`,
-      cloneFromSessionId: cloneFromId || undefined,
-    });
-    setStore(res.store);
-    const created = res.store.sessions.find((s) => s.id === res.createdSessionId);
-    if (created) {
-      setSelectedSessionId(created.id);
-      setDraft(JSON.parse(JSON.stringify(created)));
-      setDirty(false);
+    if (!newYear.trim() || mutatingSession) return;
+    setMutatingSession(true);
+    try {
+      const res = await admissionFormApi.createSession({
+        academicYear: newYear.trim(),
+        applicationIdPrefix: newPrefix.trim() || `CMS-${newYear.trim().slice(0, 4)}-`,
+        cloneFromSessionId: cloneFromId || undefined,
+      });
+      setStore(res.store);
+      const created = res.store.sessions.find((s) => s.id === res.createdSessionId);
+      if (created) {
+        setSelectedSessionId(created.id);
+        setDraft(JSON.parse(JSON.stringify(created)));
+        setDirty(false);
+      }
+      setNewSessionModal(false);
+      notify('New academic session created', `Created draft schema for ${newYear.trim()}.`, 'success');
+    } catch (err) {
+      notify('Create failed', err instanceof Error ? err.message : 'Could not create session.', 'error');
+    } finally {
+      setMutatingSession(false);
     }
-    setNewSessionModal(false);
-    notify('New academic session created', `Created draft schema for ${newYear.trim()}.`, 'success');
   }
 
   async function handleResetToDefault() {
-    if (!draft) return;
-    const updatedStore = await admissionFormApi.resetSession(draft.id);
-    setStore(updatedStore);
-    const refreshed = updatedStore.sessions.find((s) => s.id === draft.id);
-    if (refreshed) setDraft(JSON.parse(JSON.stringify(refreshed)));
-    setDirty(false);
-    setResetConfirmOpen(false);
-    notify('Reset complete', `Restored default Christ Mission School form template for ${draft.academicYear}.`, 'info');
+    if (!draft || mutatingSession) return;
+    setMutatingSession(true);
+    try {
+      const updatedStore = await admissionFormApi.resetSession(draft.id);
+      setStore(updatedStore);
+      const refreshed = updatedStore.sessions.find((s) => s.id === draft.id);
+      if (refreshed) setDraft(JSON.parse(JSON.stringify(refreshed)));
+      setDirty(false);
+      setResetConfirmOpen(false);
+      notify('Reset complete', `Restored default Christ Mission School form template for ${draft.academicYear}.`, 'info');
+    } catch (err) {
+      notify('Reset failed', err instanceof Error ? err.message : 'Could not reset session.', 'error');
+    } finally {
+      setMutatingSession(false);
+    }
   }
 
   async function handleDeleteSession() {
-    if (!draft || isActiveSession) return;
-    const updatedStore = await admissionFormApi.deleteSession(draft.id);
-    setStore(updatedStore);
-    const fallback =
-      updatedStore.sessions.find((s) => s.id === updatedStore.activeSessionId) ||
-      updatedStore.sessions[0];
-    if (fallback) {
-      setSelectedSessionId(fallback.id);
-      setDraft(JSON.parse(JSON.stringify(fallback)));
+    if (!draft || isActiveSession || mutatingSession) return;
+    setMutatingSession(true);
+    try {
+      const updatedStore = await admissionFormApi.deleteSession(draft.id);
+      setStore(updatedStore);
+      const fallback =
+        updatedStore.sessions.find((s) => s.id === updatedStore.activeSessionId) ||
+        updatedStore.sessions[0];
+      if (fallback) {
+        setSelectedSessionId(fallback.id);
+        setDraft(JSON.parse(JSON.stringify(fallback)));
+      }
+      setDeleteSessionConfirm(false);
+      notify('Session removed', `Deleted draft session ${draft.academicYear}.`, 'info');
+    } catch (err) {
+      notify('Delete failed', err instanceof Error ? err.message : 'Could not delete session.', 'error');
+    } finally {
+      setMutatingSession(false);
     }
-    setDeleteSessionConfirm(false);
-    notify('Session removed', `Deleted draft session ${draft.academicYear}.`, 'info');
   }
 
   function handleRestoreSnapshot(snapshot: AdmissionFormSnapshot) {
-    setDraft({
+    setDraft((prev) => ({
       ...JSON.parse(JSON.stringify(snapshot.session)),
       schemaStatus: 'Draft',
-    });
+      // the snapshot's own save time is old; base the edit on the copy currently on the server
+      lastSavedAt: prev?.lastSavedAt ?? snapshot.session.lastSavedAt,
+    }));
     setDirty(true);
     notify(
       `Loaded Version ${snapshot.version}`,

@@ -1197,6 +1197,38 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
 }
 
 
+@media (max-width: 1000px) {
+  .header-inner { height: 70px; gap: 14px; }
+  .header-cluster { margin: 0; }
+  .nav {
+    position: absolute;
+    top: 70px;
+    left: 0;
+    right: 0;
+    background: var(--navy-deep);
+    border-top: 1px solid rgba(212, 162, 76, 0.2);
+    border-bottom: 1px solid rgba(212, 162, 76, 0.2);
+    padding: 18px 24px;
+    max-height: calc(100vh - 70px);
+    overflow-y: auto;
+    display: none;
+    z-index: 60;
+  }
+  .nav.is-open { display: block; }
+  .nav__list { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .nav__link { width: 100%; padding: 6px 0; }
+
+  .btn--cta-header { display: none; }
+  .header-ctas { display: none; }
+
+  /* Show the cloned buttons in the mobile nav list */
+  .mobile-ctas-item { display: block; width: 100%; margin-top: 12px; }
+  .mobile-ctas { display: flex; flex-direction: column; gap: 12px; border-left: none; padding-left: 0; }
+  .mobile-ctas .btn--cta-header { display: inline-flex !important; width: 100%; }
+
+  .nav-toggle { display: inline-flex; margin-left: auto; }
+}
+
 @media (max-width: 980px) {
   .hero__stage { min-height: auto; display: flex; flex-direction: column; }
   .hero__photo {
@@ -1286,35 +1318,6 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
   .calling__map { padding: 30px 0 50px; }
 
   .footer__grid { grid-template-columns: 1fr 1fr; gap: 36px 28px; }
-}
-
-@media (max-width: 1000px) {
-  .header-inner { height: 70px; gap: 14px; }
-  .nav {
-    position: absolute;
-    top: 70px;
-    left: 0;
-    right: 0;
-    background: var(--navy-deep);
-    border-top: 1px solid rgba(212, 162, 76, 0.2);
-    border-bottom: 1px solid rgba(212, 162, 76, 0.2);
-    padding: 18px 24px;
-    display: none;
-    z-index: 60;
-  }
-  .nav.is-open { display: block; }
-  .nav__list { flex-direction: column; align-items: flex-start; gap: 16px; }
-  .nav__link { width: 100%; padding: 6px 0; }
-
-  .btn--cta-header { display: none; }
-  .header-ctas { display: none; }
-
-  /* Show the cloned buttons in the mobile nav list */
-  .mobile-ctas-item { display: block; width: 100%; margin-top: 12px; }
-  .mobile-ctas { display: flex; flex-direction: column; gap: 12px; border-left: none; padding-left: 0; }
-  .mobile-ctas .btn--cta-header { display: inline-flex !important; width: 100%; }
-
-  .nav-toggle { display: inline-flex; margin-left: auto; }
 }
 
 @media (max-width: 760px) {
@@ -3681,7 +3684,7 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
 /* ============================================================
    RECEIPT
    ============================================================ */
-.pay-overlay { overflow: auto; padding: 30px 16px; align-items: flex-start; }
+.pay-overlay { overflow: auto; padding: 30px 16px; }
 .receipt {
   background: #fff;
   border-radius: 10px;
@@ -3843,22 +3846,28 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
 }
 .receipt-actions .pay-btn { margin: 0; width: auto; }
 
-/* Print styles */
+/* Print styles — scoped cleanly so payment receipts print without blanking other pages */
 @media print {
-  body * { visibility: hidden !important; }
-  #receiptBox, #receiptBox * { visibility: visible !important; }
-  #receiptBox {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-width: 720px;
-    margin: 0 auto;
-    box-shadow: none !important;
-    border-top: 4px solid var(--gold) !important;
+  .receipt-actions, .pay-topbar, .site-header, .pay-footer, .pay-success-actions, .no-print {
+    display: none !important;
   }
-  .pay-overlay { background: #fff !important; }
-  .receipt-actions, .pay-topbar, .site-header { display: none !important; }
+  body.page--pay .pay-grid,
+  body.page--pay .pay-empty,
+  body.page--pay #payProcessing {
+    display: none !important;
+  }
+  body.page--pay #paySuccess:not([hidden]) {
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  body.page--pay #paySuccess .pay-overlay__box {
+    max-width: 720px !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+  }
 }
 
 /* Responsive */

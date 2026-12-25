@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   CalendarCheck2,
   CheckCircle2,
   ChevronLeft,
@@ -26,12 +27,15 @@ import { admissionFormApi, admissionsApi, type ActiveSessionSummary } from '../s
 import type { Admission, AdmissionStatus, EnquiryType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { isConfirmedOrApprovedStatus } from '../lib/confirmedStatus';
+import { exportTable } from '../lib/exportUtils';
+import { localDateYmd } from '../lib/sanitize';
 import { PaymentBadge, StatusBadge, getPaymentBucket } from '../components/ui/StatusBadge';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { KpiSkeletonGrid, TableSkeleton } from '../components/ui/Skeletons';
 import { AdmissionCharts } from '../components/admissions/AdmissionCharts';
-import { ApplicantDrawer } from '../components/admissions/ApplicantDrawer';
+import { ApplicantReportView } from '../components/admissions/ApplicantReportView';
 import { AdmissionKanbanBoard } from '../components/admissions/AdmissionKanbanBoard';
 import {
   SmartDeskPanel,
@@ -59,14 +63,29 @@ function getInitials(name: string): string {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase();
 }
 
+function getMainScrollContainer(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  return (
+    document.getElementById('admin-main-scroll') ||
+    (document.querySelector('main') as HTMLElement | null)
+  );
+}
+
 export function AdmissionsPage() {
-  const { user, isSuperAdmin, isAdmissionAdmin } = useAuth();
+  const { user, isSuperAdmin, isAdmissionAdmin, can } = useAuth();
+  const canEdit = can('admissions.edit');
+  const canApprove = can('admissions.approve');
+  const canDelete = can('admissions.delete');
+  const canExport = can('admissions.export');
   const { notify } = useToast();
+  const navigate = useNavigate();
+  const { applicantId: routeApplicantId } = useParams<{ applicantId?: string }>();
   const [searchParams] = useSearchParams();
 
   const [admissions, setAdmissions] = useState<Admission[]>([]);
   const [activeSession, setActiveSession] = useState<ActiveSessionSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // View Mode (Table vs Visual Kanban Board)
   const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
@@ -74,13 +93,19 @@ export function AdmissionsPage() {
   // Smart Filters & Priority Queue
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [yearFilter, setYearFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') || 'ALL');
   const [gradeFilter, setGradeFilter] = useState<string>('ALL');
-  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'Paid' | 'Pending' | 'Free'>('ALL');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'Paid' | 'Pending' | 'Free' | 'To Verify'>(() => {
+    const p = searchParams.get('payment');
+    return p === 'Paid' || p === 'Pending' || p === 'Free' || p === 'To Verify' ? p : 'ALL';
+  });
   const [enquiryTypeFilter, setEnquiryTypeFilter] = useState<string>('ALL');
   const [followUpFilter, setFollowUpFilter] = useState<
     'ALL' | 'DUE_TODAY_OVERDUE' | 'OVERDUE' | 'UPCOMING' | 'SCHEDULED' | 'NONE'
   >('ALL');
+  const [docsFilter, setDocsFilter] = useState<'ALL' | 'TO_REVIEW'>(
+    searchParams.get('docs') === 'TO_REVIEW' ? 'TO_REVIEW' : 'ALL'
+  );
   const [dateRange, setDateRange] = useState<'ALL' | '7D' | '30D' | '90D'>('ALL');
   const [smartQueue, setSmartQueue] = useState<SmartQueueFilter>(
     (searchParams.get('queue') as SmartQueueFilter) || 'NONE'
@@ -92,8 +117,10 @@ export function AdmissionsPage() {
   const [bulkStatusTarget, setBulkStatusTarget] = useState<AdmissionStatus>('Contacted');
   const [applyingBulk, setApplyingBulk] = useState(false);
 
-  // Active drawer, quick confirm prompt, quick enquiry modal & delete confirmation
-  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('open'));
+  // Full-page report view tracking & scroll position preservation (React Router already decodes params)
+  const activeApplicantId = routeApplicantId || null;
+  const savedScrollTopRef = useRef<number | null>(null);
+  const prevApplicantIdRef = useRef<string | null>(activeApplicantId);
   const [justConfirmedId, setJustConfirmedId] = useState<string | null>(null);
   const [enquiryModalOpen, setEnquiryModalOpen] = useState(false);
   const [enqStudentName, setEnqStudentName] = useState('');
@@ -107,27 +134,103 @@ export function AdmissionsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Admission | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
+  function loadData() {
+    setLoading(true);
+    setLoadError('');
     Promise.all([admissionsApi.list(), admissionFormApi.getActiveSummary()])
       .then(([list, summary]) => {
         setAdmissions(list);
         setActiveSession(summary);
       })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Could not load admissions.';
+        setLoadError(msg);
+        notify('Could not load admissions', msg, 'error');
+      })
       .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // React to top-bar follow-up bell deep-links (?queue=...&open=...)
+  // React to top-bar follow-up bell & dashboard deep-links (?queue=...&open=...&status=...&payment=...&docs=...)
   useEffect(() => {
     const qParam = searchParams.get('queue') as SmartQueueFilter | null;
+    const statusParam = searchParams.get('status');
+    const paymentParam = searchParams.get('payment');
+    const docsParam = searchParams.get('docs');
     const openParam = searchParams.get('open');
     if (qParam) {
       setSmartQueue(qParam);
       setPage(1);
     }
-    if (openParam) {
-      setSelectedId(openParam);
+    if (statusParam) {
+      setStatusFilter(statusParam);
+      setPage(1);
     }
-  }, [searchParams]);
+    if (
+      paymentParam === 'Paid' ||
+      paymentParam === 'Pending' ||
+      paymentParam === 'Free' ||
+      paymentParam === 'To Verify'
+    ) {
+      setPaymentFilter(paymentParam);
+      setPage(1);
+    }
+    if (docsParam === 'TO_REVIEW') {
+      setDocsFilter('TO_REVIEW');
+      setPage(1);
+    }
+    if (openParam) {
+      const container = getMainScrollContainer();
+      if (container && savedScrollTopRef.current === null) {
+        savedScrollTopRef.current = container.scrollTop;
+      }
+      navigate(`/admissions/${encodeURIComponent(openParam)}`, { replace: true });
+    }
+  }, [searchParams, navigate]);
+
+  // Manage scroll position cleanly between full-page report view (scroll to top) and monitoring list (restore scroll)
+  useLayoutEffect(() => {
+    if (loading) return;
+    const container = getMainScrollContainer();
+    if (!container) return;
+
+    const prevId = prevApplicantIdRef.current;
+    prevApplicantIdRef.current = activeApplicantId;
+
+    if (activeApplicantId) {
+      container.scrollTop = 0;
+      return;
+    }
+
+    if (prevId && savedScrollTopRef.current !== null) {
+      const targetScroll = savedScrollTopRef.current;
+      savedScrollTopRef.current = null;
+      requestAnimationFrame(() => {
+        container.scrollTop = targetScroll;
+        requestAnimationFrame(() => {
+          container.scrollTop = targetScroll;
+        });
+      });
+    }
+  }, [activeApplicantId, loading]);
+
+  function openApplicantReport(id: string, opts?: { justConfirmed?: boolean }) {
+    const container = getMainScrollContainer();
+    if (container && !activeApplicantId) {
+      savedScrollTopRef.current = container.scrollTop;
+    }
+    setJustConfirmedId(opts?.justConfirmed ? id : null);
+    navigate(`/admissions/${encodeURIComponent(id)}`);
+  }
+
+  function handleBackToMonitoring() {
+    setJustConfirmedId(null);
+    navigate('/admissions');
+  }
 
   function broadcastAdmissionsChanged() {
     window.dispatchEvent(new CustomEvent('cms:admissions-updated'));
@@ -151,7 +254,7 @@ export function AdmissionsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const now = Date.now();
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = localDateYmd();
     const rangeDays: Record<string, number> = { '7D': 7, '30D': 30, '90D': 90 };
 
     return admissions.filter((a) => {
@@ -159,6 +262,13 @@ export function AdmissionsPage() {
       if (smartQueue === 'CALLBACKS_DUE' && !isCallbackDue(a)) return false;
       if (smartQueue === 'UPCOMING_INTERVIEWS' && !isUpcomingInterview(a)) return false;
       if (smartQueue === 'INCOMPLETE' && !isIncompleteRecord(a)) return false;
+      if (docsFilter === 'TO_REVIEW') {
+        const closed = ['Confirmed / Enrolled', 'Approved', 'Rejected'].includes(a.status);
+        const hasPendingDoc = (a.documents || []).some(
+          (d) => !d.missingFile && (d.verification?.status || 'Pending') === 'Pending'
+        );
+        if (closed || !hasPendingDoc) return false;
+      }
 
       if (yearFilter !== 'ALL' && (a.sessionYear || '2026–2027') !== yearFilter) return false;
 
@@ -172,7 +282,9 @@ export function AdmissionsPage() {
         if (!matchesApproved && !matchesPending && a.status !== statusFilter) return false;
       }
       if (gradeFilter !== 'ALL' && a.student.classApplying !== gradeFilter) return false;
-      if (paymentFilter !== 'ALL' && getPaymentBucket(a.payment) !== paymentFilter) return false;
+      if (paymentFilter === 'To Verify') {
+        if (a.payment?.status !== 'Verification Pending') return false;
+      } else if (paymentFilter !== 'ALL' && getPaymentBucket(a.payment) !== paymentFilter) return false;
       if (enquiryTypeFilter !== 'ALL' && (a.enquiryType || 'Online Application') !== enquiryTypeFilter) {
         return false;
       }
@@ -216,6 +328,7 @@ export function AdmissionsPage() {
     paymentFilter,
     enquiryTypeFilter,
     followUpFilter,
+    docsFilter,
     dateRange,
     smartQueue,
   ]);
@@ -228,8 +341,8 @@ export function AdmissionsPage() {
   );
 
   const selectedAdmission = useMemo(
-    () => admissions.find((a) => a.id === selectedId) || null,
-    [admissions, selectedId]
+    () => admissions.find((a) => a.id === activeApplicantId) || null,
+    [admissions, activeApplicantId]
   );
 
   const selectedGradeSeatSummary = useMemo(() => {
@@ -361,22 +474,30 @@ export function AdmissionsPage() {
   }
 
   async function handleUpdate(id: string, patch: Partial<Admission>) {
-    const updated = await admissionsApi.update(id, patch);
-    setAdmissions((prev) => prev.map((item) => (item.id === id ? updated : item)));
-    broadcastAdmissionsChanged();
-    notify(
-      'Application updated',
-      patch.status
-        ? `${updated.student.fullName} moved to "${patch.status}".`
-        : `Saved updates for ${updated.student.fullName}.`,
-      'success'
-    );
+    try {
+      const updated = await admissionsApi.update(id, patch);
+      setAdmissions((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      broadcastAdmissionsChanged();
+      notify(
+        'Application updated',
+        patch.status
+          ? `${updated.student.fullName} moved to "${patch.status}".`
+          : `Saved updates for ${updated.student.fullName}.`,
+        'success'
+      );
+    } catch (err) {
+      notify(
+        'Update failed',
+        err instanceof Error ? err.message : 'Could not update application.',
+        'error'
+      );
+      throw err;
+    }
   }
 
   async function handleQuickConfirmAdmission(adm: Admission) {
     await handleUpdate(adm.id, { status: 'Confirmed / Enrolled' });
-    setSelectedId(adm.id);
-    setJustConfirmedId(adm.id);
+    openApplicantReport(adm.id, { justConfirmed: true });
   }
 
   async function handleConfirmDelete() {
@@ -386,15 +507,26 @@ export function AdmissionsPage() {
       await admissionsApi.remove(deleteTarget.id);
       setAdmissions((prev) => prev.filter((item) => item.id !== deleteTarget.id));
       broadcastAdmissionsChanged();
-      if (selectedId === deleteTarget.id) setSelectedId(null);
+      if (activeApplicantId === deleteTarget.id) handleBackToMonitoring();
       notify('Application deleted', `Removed record ${deleteTarget.id}.`, 'info');
+      setDeleteTarget(null);
+    } catch (err) {
+      notify(
+        'Cannot delete enrollment',
+        err instanceof Error ? err.message : 'Could not delete this application.',
+        'error'
+      );
       setDeleteTarget(null);
     } finally {
       setDeleting(false);
     }
   }
 
-  function exportCsv(format: 'csv' | 'excel', subset?: Admission[]) {
+  async function exportCsv(format: 'csv' | 'excel', subset?: Admission[]) {
+    if (!canExport) {
+      notify('Permission required', 'Your account does not have permission to export admissions data.', 'error');
+      return;
+    }
     const targetList = subset && subset.length > 0 ? subset : filtered;
     if (targetList.length === 0) {
       notify('Nothing to export', 'No applications match your active filters.', 'warning');
@@ -435,52 +567,23 @@ export function AdmissionsPage() {
       a.notes,
     ]);
 
-    if (format === 'csv') {
-      const csv = [headers, ...rows]
-        .map((r) =>
-          r
-            .map((cell) => {
-              const s = String(cell ?? '').replace(/"/g, '""');
-              return /[",\n]/.test(s) ? `"${s}"` : s;
-            })
-            .join(',')
-        )
-        .join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      triggerDownload(blob, `cms-admissions-${new Date().toISOString().slice(0, 10)}.csv`);
-      notify('CSV exported', `Exported ${targetList.length} applications.`, 'success');
-    } else {
-      // SpreadsheetML XML opens natively in Microsoft Excel with clean columns
-      const xmlRows = [headers, ...rows]
-        .map(
-          (r) =>
-            `<Row>${r
-              .map(
-                (cell) =>
-                  `<Cell><Data ss:Type="String">${String(cell ?? '')
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')}</Data></Cell>`
-              )
-              .join('')}</Row>`
-        )
-        .join('');
-      const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Admissions"><Table>${xmlRows}</Table></Worksheet></Workbook>`;
-      const blob = new Blob([xml], { type: 'application/vnd.ms-excel' });
-      triggerDownload(blob, `cms-admissions-${new Date().toISOString().slice(0, 10)}.xls`);
-      notify('Excel sheet exported', `Exported ${targetList.length} applications.`, 'success');
+    try {
+      await admissionsApi.recordExportAudit(format, targetList.length);
+    } catch (err) {
+      notify(
+        'Export blocked',
+        err instanceof Error ? err.message : 'Your account does not have permission to export.',
+        'error'
+      );
+      return;
     }
-  }
 
-  function triggerDownload(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    exportTable(format, 'cms-admissions', 'Admissions', headers, rows);
+    notify(
+      format === 'csv' ? 'CSV exported' : 'Excel sheet exported',
+      `Exported ${targetList.length} applications.`,
+      'success'
+    );
   }
 
   if (loading) {
@@ -489,6 +592,73 @@ export function AdmissionsPage() {
         <KpiSkeletonGrid count={5} />
         <TableSkeleton rows={6} />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="max-w-3xl mx-auto">
+        <EmptyState
+          icon={<GraduationCap className="h-6 w-6" />}
+          title="Could not load admission applications"
+          description={loadError}
+          action={
+            <button
+              type="button"
+              onClick={loadData}
+              className="rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142845]"
+            >
+              Retry
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+
+  // Dedicated Full-Page Student Admission Report View (replaces side panel drawer)
+  if (activeApplicantId) {
+    if (!selectedAdmission) {
+      return (
+        <div className="space-y-5 max-w-4xl mx-auto">
+          <button
+            type="button"
+            onClick={handleBackToMonitoring}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:text-[#1E3A5F] shadow-2xs transition"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Admission Monitoring
+          </button>
+          <EmptyState
+            icon={<GraduationCap className="h-6 w-6" />}
+            title="Student admission record not found"
+            description={`No application matching "${activeApplicantId}" was found in Admission Monitoring.`}
+            action={
+              <button
+                type="button"
+                onClick={handleBackToMonitoring}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A5F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#142845] transition"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Admission Monitoring
+              </button>
+            }
+          />
+        </div>
+      );
+    }
+
+    return (
+      <ApplicantReportView
+        admission={selectedAdmission}
+        officerName={user?.fullName || user?.displayName || 'Admissions Office'}
+        gradeSeatSummary={selectedGradeSeatSummary}
+        showConfirmMessagePrompt={Boolean(justConfirmedId === selectedAdmission.id)}
+        onDismissConfirmPrompt={() => setJustConfirmedId(null)}
+        onBack={handleBackToMonitoring}
+        onUpdate={handleUpdate}
+        onLogAudit={handleLogAudit}
+      />
     );
   }
 
@@ -505,14 +675,16 @@ export function AdmissionsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setEnquiryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 shadow-xs transition"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Log Enquiry
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setEnquiryModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 shadow-xs transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Log Enquiry
+            </button>
+          )}
           {isSuperAdmin && (
             <Link
               to="/admissions/form-editor"
@@ -522,22 +694,26 @@ export function AdmissionsPage() {
               Form Editor &amp; Sessions
             </Link>
           )}
-          <button
-            type="button"
-            onClick={() => exportCsv('csv')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition"
-          >
-            <Download className="h-3.5 w-3.5 text-[#1E3A5F]" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => exportCsv('excel')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A5F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#142845] shadow-xs transition"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#D4AF37]" />
-            Export Excel
-          </button>
+          {canExport && (
+            <>
+              <button
+                type="button"
+                onClick={() => void exportCsv('csv')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition"
+              >
+                <Download className="h-3.5 w-3.5 text-[#1E3A5F]" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportCsv('excel')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A5F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#142845] shadow-xs transition"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#D4AF37]" />
+                Export Excel
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -712,6 +888,7 @@ export function AdmissionsPage() {
               paymentFilter !== 'ALL' ||
               enquiryTypeFilter !== 'ALL' ||
               followUpFilter !== 'ALL' ||
+              docsFilter !== 'ALL' ||
               dateRange !== 'ALL' ||
               smartQueue !== 'NONE' ||
               search.trim() !== '') && (
@@ -725,6 +902,7 @@ export function AdmissionsPage() {
                   setPaymentFilter('ALL');
                   setEnquiryTypeFilter('ALL');
                   setFollowUpFilter('ALL');
+                  setDocsFilter('ALL');
                   setDateRange('ALL');
                   setSmartQueue('NONE');
                   setPage(1);
@@ -812,7 +990,9 @@ export function AdmissionsPage() {
             <option value="New Enquiry">New Enquiry / Pending</option>
             <option value="Contacted">Contacted</option>
             <option value="Under Review">Under Review</option>
+            <option value="Documents Required">Documents Required</option>
             <option value="Interview Scheduled">Interview Scheduled</option>
+            <option value="Waitlisted">Waitlisted</option>
             <option value="Confirmed / Enrolled">Confirmed / Enrolled</option>
             <option value="Rejected">Rejected</option>
           </select>
@@ -829,6 +1009,7 @@ export function AdmissionsPage() {
             <option value="ALL">All Payments</option>
             <option value="Paid">Paid</option>
             <option value="Pending">Payment Pending</option>
+            <option value="To Verify">Payment reported — to verify</option>
             <option value="Free">Fee Disabled / Free</option>
           </select>
 
@@ -897,6 +1078,7 @@ export function AdmissionsPage() {
                   setPaymentFilter('ALL');
                   setEnquiryTypeFilter('ALL');
                   setFollowUpFilter('ALL');
+                  setDocsFilter('ALL');
                   setDateRange('ALL');
                   setSmartQueue('NONE');
                 }}
@@ -909,54 +1091,61 @@ export function AdmissionsPage() {
         ) : viewMode === 'kanban' ? (
           <AdmissionKanbanBoard
             admissions={filtered}
+            canEdit={canEdit}
+            canApprove={canApprove}
             onMoveStatus={(id, nextStatus) => handleUpdate(id, { status: nextStatus })}
-            onSelect={(id) => {
-              setJustConfirmedId(null);
-              setSelectedId(id);
-            }}
+            onSelect={(id) => openApplicantReport(id)}
             onQuickConfirm={handleQuickConfirmAdmission}
           />
         ) : (
           <>
             {/* Bulk Actions Strip (visible when rows are selected) */}
-            {selectedRows.size > 0 && (
+            {selectedRows.size > 0 && (canEdit || canExport) && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1E3A5F]/25 bg-[#1E3A5F]/5 px-4 py-2.5 text-xs">
                 <span className="font-bold text-[#1E3A5F]">
                   {selectedRows.size} application{selectedRows.size === 1 ? '' : 's'} selected
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={bulkStatusTarget}
-                    onChange={(e) => setBulkStatusTarget(e.target.value as AdmissionStatus)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                    aria-label="Bulk status target"
-                  >
-                    <option value="Contacted">Move to: Contacted</option>
-                    <option value="Under Review">Move to: Under Review</option>
-                    <option value="Interview Scheduled">Move to: Interview Scheduled</option>
-                    <option value="Confirmed / Enrolled">Move to: Confirmed / Enrolled</option>
-                    <option value="Rejected">Move to: Rejected</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={applyingBulk}
-                    onClick={handleBulkApplyStatus}
-                    className="rounded-lg bg-[#1E3A5F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#142845] disabled:opacity-50"
-                  >
-                    {applyingBulk ? 'Updating…' : 'Apply Status'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      exportCsv(
-                        'csv',
-                        admissions.filter((a) => selectedRows.has(a.id))
-                      )
-                    }
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Export Selected
-                  </button>
+                  {canEdit && (
+                    <>
+                      <select
+                        value={bulkStatusTarget}
+                        onChange={(e) => setBulkStatusTarget(e.target.value as AdmissionStatus)}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                        aria-label="Bulk status target"
+                      >
+                        <option value="Contacted">Move to: Contacted</option>
+                        <option value="Under Review">Move to: Under Review</option>
+                        <option value="Documents Required">Move to: Documents Required</option>
+                        <option value="Interview Scheduled">Move to: Interview Scheduled</option>
+                        <option value="Waitlisted">Move to: Waitlisted</option>
+                        {canApprove && <option value="Confirmed / Enrolled">Move to: Confirmed / Enrolled</option>}
+                        {canApprove && <option value="Rejected">Move to: Rejected</option>}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={applyingBulk}
+                        onClick={handleBulkApplyStatus}
+                        className="rounded-lg bg-[#1E3A5F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#142845] disabled:opacity-50"
+                      >
+                        {applyingBulk ? 'Updating…' : 'Apply Status'}
+                      </button>
+                    </>
+                  )}
+                  {canExport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void exportCsv(
+                          'csv',
+                          admissions.filter((a) => selectedRows.has(a.id))
+                        )
+                      }
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Export Selected
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSelectedRows(new Set())}
@@ -999,7 +1188,7 @@ export function AdmissionsPage() {
                   {paginated.map((adm) => (
                     <tr
                       key={adm.id}
-                      onClick={() => setSelectedId(adm.id)}
+                      onClick={() => openApplicantReport(adm.id)}
                       className={`hover:bg-slate-50/90 transition cursor-pointer ${
                         selectedRows.has(adm.id) ? 'bg-[#1E3A5F]/5' : ''
                       }`}
@@ -1019,13 +1208,13 @@ export function AdmissionsPage() {
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <p className="font-mono font-semibold text-[#1E3A5F]">{adm.id}</p>
                         <div className="mt-0.5 flex flex-wrap gap-1">
-                          <span className="inline-block rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-medium text-slate-600">
+                          <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                             {adm.enquiryType || 'Online Application'}
                           </span>
                           {adm.followUpAt && (
                             <span
                               title={adm.followUpNote || `Follow-up scheduled for ${adm.followUpAt}`}
-                              className={`inline-block rounded border px-1.5 py-0.2 text-[10px] font-semibold ${
+                              className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                                 isCallbackOverdue(adm)
                                   ? 'bg-rose-50 border-rose-200 text-rose-700'
                                   : 'bg-amber-50 border-amber-200 text-amber-800'
@@ -1091,23 +1280,27 @@ export function AdmissionsPage() {
                         className="px-4 py-3.5 whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <select
-                          value={adm.status}
-                          onChange={(e) =>
-                            handleUpdate(adm.id, { status: e.target.value as AdmissionStatus })
-                          }
-                          aria-label={`Change status for ${adm.student.fullName}`}
-                          className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
-                        >
-                          <option value="New Enquiry">New Enquiry</option>
-                          <option value="Contacted">Contacted</option>
-                          <option value="Pending">Pending</option>
-                          <option value="Under Review">Under Review</option>
-                          <option value="Interview Scheduled">Interview Scheduled</option>
-                          <option value="Confirmed / Enrolled">Confirmed / Enrolled</option>
-                          <option value="Approved">Approved</option>
-                          <option value="Rejected">Rejected</option>
-                        </select>
+                        {canEdit && (canApprove || !['Confirmed / Enrolled', 'Approved', 'Rejected'].includes(adm.status)) && (
+                          <select
+                            value={adm.status}
+                            onChange={(e) =>
+                              handleUpdate(adm.id, { status: e.target.value as AdmissionStatus })
+                            }
+                            aria-label={`Change status for ${adm.student.fullName}`}
+                            className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
+                          >
+                            <option value="New Enquiry">New Enquiry</option>
+                            <option value="Contacted">Contacted</option>
+                            <option value="Pending">Pending</option>
+                            <option value="Under Review">Under Review</option>
+                            <option value="Documents Required">Documents Required</option>
+                            <option value="Interview Scheduled">Interview Scheduled</option>
+                            <option value="Waitlisted">Waitlisted</option>
+                            {canApprove && <option value="Confirmed / Enrolled">Confirmed / Enrolled</option>}
+                            {canApprove && <option value="Approved">Approved</option>}
+                            {canApprove && <option value="Rejected">Rejected</option>}
+                          </select>
+                        )}
                         <div className="mt-1">
                           <StatusBadge status={adm.status} />
                         </div>
@@ -1116,40 +1309,42 @@ export function AdmissionsPage() {
                         className="px-4 py-3.5 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="inline-flex items-center gap-1">
-                          {adm.status !== 'Confirmed / Enrolled' &&
-                            adm.status !== 'Approved' &&
-                            adm.status !== 'Rejected' && (
+                        {(() => {
+                          const isProtected = isConfirmedOrApprovedStatus(adm.status);
+                          return (
+                            <div className="inline-flex items-center gap-1">
+                              {canApprove && !isProtected && adm.status !== 'Rejected' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickConfirmAdmission(adm)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 transition mr-0.5"
+                                  title="One-click Confirm Admission"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  Confirm
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleQuickConfirmAdmission(adm)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 transition mr-0.5"
-                                title="One-click Confirm Admission"
+                                onClick={() => openApplicantReport(adm.id)}
+                                className="rounded-lg p-1.5 text-slate-600 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] transition"
+                                title="View full student report"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Confirm
+                                <Eye className="h-4 w-4" />
                               </button>
-                            )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setJustConfirmedId(null);
-                              setSelectedId(adm.id);
-                            }}
-                            className="rounded-lg p-1.5 text-slate-600 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] transition"
-                            title="View applicant details"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(adm)}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition"
-                            title="Delete application"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+                              {canDelete && !isProtected && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(adm)}
+                                  className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition"
+                                  title="Delete application"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}
@@ -1192,21 +1387,6 @@ export function AdmissionsPage() {
           </>
         )}
       </section>
-
-      {/* Slide-over Applicant Detail Drawer */}
-      <ApplicantDrawer
-        admission={selectedAdmission}
-        officerName={user?.fullName || user?.displayName || 'Admissions Office'}
-        gradeSeatSummary={selectedGradeSeatSummary}
-        showConfirmMessagePrompt={Boolean(selectedAdmission && justConfirmedId === selectedAdmission.id)}
-        onDismissConfirmPrompt={() => setJustConfirmedId(null)}
-        onClose={() => {
-          setSelectedId(null);
-          setJustConfirmedId(null);
-        }}
-        onUpdate={handleUpdate}
-        onLogAudit={handleLogAudit}
-      />
 
       {/* Quick Log Walk-in / Phone Enquiry Modal */}
       {enquiryModalOpen && (

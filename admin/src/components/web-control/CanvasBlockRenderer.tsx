@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { NewsPost, PageBlock, ViewportDevice } from '../../types';
+import { safeUrl, safeVideoEmbedUrl } from '../../lib/sanitize';
 
 interface EditableTextProps {
   value: string;
@@ -132,15 +133,16 @@ export function CanvasBlockRenderer({
     marginBottom: s.marginY,
   };
 
+  const cleanBgImage = safeUrl(s.backgroundImage);
   const innerStyle: React.CSSProperties = {
     fontFamily: s.fontFamily === 'Cormorant Garamond' ? '"Cormorant Garamond", Georgia, serif' : s.fontFamily,
     color: s.textColor,
     backgroundColor: s.backgroundColor,
-    backgroundImage: s.backgroundImage
-      ? `linear-gradient(rgba(15,23,42,0.55), rgba(15,23,42,0.55)), url(${s.backgroundImage})`
+    backgroundImage: cleanBgImage
+      ? `linear-gradient(rgba(15,23,42,0.55), rgba(15,23,42,0.55)), url("${cleanBgImage}")`
       : s.backgroundGradient || undefined,
-    backgroundSize: s.backgroundImage ? 'cover' : undefined,
-    backgroundPosition: s.backgroundImage ? 'center' : undefined,
+    backgroundSize: cleanBgImage ? 'cover' : undefined,
+    backgroundPosition: cleanBgImage ? 'center' : undefined,
     padding: `${Math.max(8, isMobile ? Math.round(s.paddingY * 0.65) : s.paddingY)}px ${Math.max(
       12,
       isMobile ? Math.round(s.paddingX * 0.55) : s.paddingX
@@ -250,13 +252,14 @@ export function CanvasBlockRenderer({
                 onChange={(v) => onUpdateContent({ eyebrow: v })}
                 className="inline-block text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D4AF37]"
               />
-              <EditableText
-                as="h1"
-                value={str('heading')}
-                onChange={(v) => onUpdateContent({ heading: v })}
-                className="font-bold leading-tight mt-2"
-              />
-              <div style={{ fontSize: s.fontSize }} className="sr-only" />
+              <div style={{ fontSize: s.fontSize }}>
+                <EditableText
+                  as="h1"
+                  value={str('heading')}
+                  onChange={(v) => onUpdateContent({ heading: v })}
+                  className="font-bold leading-tight mt-2"
+                />
+              </div>
               <EditableText
                 as="p"
                 multiline
@@ -350,16 +353,17 @@ export function CanvasBlockRenderer({
               )}
             </div>
             <div className={str('imagePosition') === 'left' && !isMobile ? 'order-1' : ''}>
-              {str('videoUrl') ? (
+              {safeVideoEmbedUrl(str('videoUrl')) ? (
                 <iframe
-                  src={str('videoUrl')}
+                  src={safeVideoEmbedUrl(str('videoUrl'))}
                   title={str('heading')}
                   className="w-full h-56 rounded-2xl border border-slate-200"
+                  referrerPolicy="strict-origin-when-cross-origin"
                   allowFullScreen
                 />
               ) : (
                 <img
-                  src={str('imageUrl', '/assets/cms-admission-classroom.png')}
+                  src={safeUrl(str('imageUrl')) || '/assets/cms-admission-classroom.png'}
                   alt={str('heading')}
                   className="w-full h-56 object-cover rounded-2xl border border-slate-200 shadow-xs"
                 />

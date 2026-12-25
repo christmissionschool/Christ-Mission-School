@@ -1,5 +1,5 @@
 /**
- * Content routes shared by Super Admin and Admission Admin:
+ * Content routes shared by Super Admin and Admin:
  *  - Life at CMS gallery (pictures + captions / events / activities shown on life-at-cms.html)
  *  - Safe image upload used by Life at CMS and News covers
  *  - Public read endpoints for the website's News page and Life at CMS gallery
@@ -9,6 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const images = require('./images');
+const security = require('./security');
 
 const LIFE_CATEGORIES = ['Activities', 'Events', 'Sports', 'Celebrations', 'Classroom', 'Campus Life'];
 const LIFE_STATUSES = ['Published', 'Hidden'];
@@ -17,7 +18,7 @@ const NEWS_STATUSES = ['Published', 'Draft', 'Scheduled'];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 function str(v, max = 500) {
-  if (v === undefined || v === null) return '';
+  if (v === undefined || v === null || typeof v === 'object') return '';
   return String(v).trim().slice(0, max);
 }
 
@@ -58,7 +59,7 @@ function guardUpload(res, handler) {
       });
 }
 
-function registerContentRoutes(app, { store, requireContentAccess, makeAuditEntry, uploadsDir }) {
+function registerContentRoutes(app, { store, requireContentAccess, makeAuditEntry, auditLog, uploadsDir }) {
   const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1 } });
 
   /* ---------------- Image upload (both admin roles) ---------------- */
@@ -157,6 +158,9 @@ function registerContentRoutes(app, { store, requireContentAccess, makeAuditEntr
     const list = store.getLife();
     list.unshift(full);
     store.saveLife(list);
+    if (auditLog) {
+      auditLog.record(req, { action: 'Life at CMS Added', module: 'content', target: full.title, details: `Added "${full.title}" (${full.category}).` });
+    }
     res.status(201).json({ success: true, data: full });
   });
 
@@ -173,6 +177,9 @@ function registerContentRoutes(app, { store, requireContentAccess, makeAuditEntr
     list[idx] = next;
     store.saveLife(list);
     if (oldImage && oldImage !== next.imageUrl) images.releaseContentImage(store, uploadsDir, oldImage);
+    if (auditLog) {
+      auditLog.record(req, { action: 'Life at CMS Updated', module: 'content', target: next.title, details: `Updated "${next.title}" (${next.status}).` });
+    }
     res.json({ success: true, data: next });
   });
 
@@ -182,6 +189,9 @@ function registerContentRoutes(app, { store, requireContentAccess, makeAuditEntr
     if (!target) return res.status(404).json({ success: false, message: 'Item not found.' });
     store.saveLife(list.filter((x) => x.id !== req.params.id));
     if (target.imageUrl) images.releaseContentImage(store, uploadsDir, target.imageUrl);
+    if (auditLog) {
+      auditLog.record(req, { action: 'Life at CMS Deleted', module: 'content', target: target.title, details: `Deleted "${target.title}".` });
+    }
     res.json({ success: true });
   });
 
@@ -233,7 +243,7 @@ function cleanNewsPayload(body, isCreate) {
   const has = (k) => isCreate || b[k] !== undefined;
   if (has('title')) out.title = str(b.title, 200);
   if (has('excerpt')) out.excerpt = str(b.excerpt, 600);
-  if (has('content')) out.content = String(b.content || '').slice(0, 100000);
+  if (has('content')) out.content = security.sanitizeHtml(String(b.content || ''), 100000);
   if (has('category')) out.category = NEWS_CATEGORIES.includes(b.category) ? b.category : 'Academic';
   if (has('status')) out.status = NEWS_STATUSES.includes(b.status) ? b.status : 'Draft';
   if (has('coverImage')) out.coverImage = safeImageUrl(b.coverImage) || '/assets/cms-students-hero.png';

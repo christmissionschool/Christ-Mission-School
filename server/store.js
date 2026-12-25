@@ -11,18 +11,22 @@ try {
 const DATA_DIR = path.join(__dirname, '..', 'data');
 
 function hashPassword(plain) {
+  const pw = String(plain == null ? '' : plain).slice(0, 128);
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+  const derived = crypto.scryptSync(pw, salt, 64).toString('hex');
   return `${salt}:${derived}`;
 }
 
 function verifyPassword(plain, stored) {
   if (!stored || typeof stored !== 'string') return false;
+  const pw = String(plain == null ? '' : plain);
+  // Reject absurdly long inputs so synchronous scrypt/bcrypt cannot be CPU-DoS'd
+  if (pw.length === 0 || pw.length > 128) return false;
   // Support bcrypt hashes ($2a$, $2b$, $2y$) as well as salted scrypt (salt:hex)
   if (stored.startsWith('$2a$') || stored.startsWith('$2b$') || stored.startsWith('$2y$')) {
     if (!bcrypt) return false;
     try {
-      return bcrypt.compareSync(String(plain), stored);
+      return bcrypt.compareSync(pw, stored);
     } catch {
       return false;
     }
@@ -30,7 +34,7 @@ function verifyPassword(plain, stored) {
   if (!stored.includes(':')) return false;
   const [salt, keyHex] = stored.split(':');
   try {
-    const derived = crypto.scryptSync(String(plain), salt, 64);
+    const derived = crypto.scryptSync(pw, salt, 64);
     const storedBuf = Buffer.from(keyHex, 'hex');
     if (derived.length !== storedBuf.length) return false;
     return crypto.timingSafeEqual(derived, storedBuf);
@@ -57,26 +61,43 @@ function ensureDataDir() {
 function readJson(filename, fallbackFactory) {
   ensureDataDir();
   const filePath = path.join(DATA_DIR, filename);
-  if (!fs.existsSync(filePath)) {
-    const initial = typeof fallbackFactory === 'function' ? fallbackFactory() : fallbackFactory;
-    fs.writeFileSync(filePath, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      const initial = typeof fallbackFactory === 'function' ? fallbackFactory() : fallbackFactory;
+      writeJson(filename, initial);
+      return initial;
+    }
+    console.error(`[store] Transient I/O error reading ${filename} (file preserved, NOT overwritten):`, err.message);
+    throw Object.assign(new Error(`Unable to read data store (${filename}). Please retry.`), { status: 503 });
   }
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
     return JSON.parse(raw);
   } catch (err) {
-    console.error(`Failed to parse ${filename}, regenerating seed data:`, err);
-    const initial = typeof fallbackFactory === 'function' ? fallbackFactory() : fallbackFactory;
-    fs.writeFileSync(filePath, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
+    // NEVER silently wipe an existing non-empty file on parse error — preserve it and fail loudly
+    console.error(`[store] Corrupt JSON in ${filename} (file preserved, NOT overwritten):`, err.message);
+    throw Object.assign(new Error(`Data file ${filename} could not be parsed. Restore from backup.`), { status: 500 });
   }
 }
 
 function writeJson(filename, data) {
   ensureDataDir();
   const filePath = path.join(DATA_DIR, filename);
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+  // Unique temp file per write prevents concurrent rename collisions
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw err;
+  }
   return data;
 }
 
@@ -1948,9 +1969,22 @@ function createSeedAdmissionFormConfig() {
 }
 
 function createSeedAdminUsers() {
-  const primaryUsername = (process.env.ADMIN_USER || 'admin').trim();
-  const primaryPass = (process.env.ADMIN_PASS || 'cms@2026').trim();
-  const now = '2026-12-16T08:00:00.000Z';
+  const primaryUsername = (process.env.ADMIN_USER || 'superadmin').trim();
+  const envPass = String(process.env.ADMIN_PASS || '').trim();
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  let primaryPass = envPass;
+  if (!primaryPass) {
+    if (isProd) {
+      primaryPass = crypto.randomBytes(15).toString('base64url');
+      console.warn(
+        `[SECURITY] ADMIN_PASS was not set on first production boot. Generated one-time bootstrap password for "${primaryUsername}": ${primaryPass} — set ADMIN_PASS and change this password immediately.`
+      );
+    } else {
+      primaryPass = 'cms@2026';
+    }
+  }
+  const now = new Date().toISOString();
+  // Seed ONLY the primary Super Admin account — never seed secondary accounts with hardcoded passwords.
   return [
     {
       id: 'usr-super-1',
@@ -1961,20 +1995,8 @@ function createSeedAdminUsers() {
       role: 'super_admin',
       status: 'Active',
       passwordHash: hashPassword(primaryPass),
-      lastLoginAt: now,
-      createdAt: '2026-11-01T08:00:00.000Z',
-    },
-    {
-      id: 'usr-adm-1',
-      username: 'admissions',
-      email: 'admissions@christmissionschool.com',
-      fullName: 'Mrs. Rebecca Joseph',
-      phone: '+91 87893 82907',
-      role: 'admission_admin',
-      status: 'Active',
-      passwordHash: hashPassword('admit@2026'),
-      lastLoginAt: '2026-12-16T11:45:00.000Z',
-      createdAt: '2026-11-15T09:30:00.000Z',
+      lastLoginAt: null,
+      createdAt: now,
     },
   ];
 }
@@ -2007,6 +2029,9 @@ module.exports = {
       hydrateAdmissionRecord(item, idx)
     ),
   saveAdmissions: (list) => writeJson('admissions.json', list),
+
+  getReceiptCounter: () => readJson('receipt-counter.json', () => ({})),
+  saveReceiptCounter: (map) => writeJson('receipt-counter.json', map),
 
   getAdminUsers: () => readJson('admin-users.json', createSeedAdminUsers),
   saveAdminUsers: (list) => writeJson('admin-users.json', list),
@@ -2081,6 +2106,24 @@ module.exports = {
   },
   saveAdmissionFormConfig: (cfg) => writeJson('admission-form-config.json', cfg),
   createDefaultAdmissionSession,
+
+  // Careers applications, Life at CMS gallery and the payments ledger
+  getCareers: () => {
+    const list = readJson('careers.json', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveCareers: (list) => writeJson('careers.json', list),
+  getLife: () => {
+    const list = readJson('life.json', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveLife: (list) => writeJson('life.json', list),
+  getPayments: () => {
+    const list = readJson('payments.json', []);
+    return Array.isArray(list) ? list : [];
+  },
+  savePayments: (list) => writeJson('payments.json', list),
+  DATA_DIR,
 
   computeMediaUsage,
 };

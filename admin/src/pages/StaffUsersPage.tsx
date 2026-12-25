@@ -28,6 +28,7 @@ import { TableSkeleton } from '../components/ui/Skeletons';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { AvatarUploader } from '../components/profile/AvatarUploader';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { copyText } from '../lib/clipboard';
 
 const MAX_ADMINS = 3;
 
@@ -204,7 +205,7 @@ export function StaffUsersPage() {
         notify(
           'Staff account created',
           `${created.fullName} added as ${
-            created.role === 'super_admin' ? 'Super Admin' : 'Admission Admin'
+            created.role === 'super_admin' ? 'Super Admin' : 'Admin'
           }.`,
           'success'
         );
@@ -235,7 +236,10 @@ export function StaffUsersPage() {
 
   async function handleConfirmResetPassword(e: React.FormEvent) {
     e.preventDefault();
-    if (!resetTarget || resetPass.trim().length < 6) return;
+    if (!resetTarget || resetPass.trim().length < 8) {
+      notify('Password too short', 'New password must be at least 8 characters.', 'warning');
+      return;
+    }
     setResetting(true);
     try {
       await usersApi.resetPassword(resetTarget.id, resetPass.trim());
@@ -274,9 +278,9 @@ export function StaffUsersPage() {
   function copyInviteMessage() {
     if (!inviteCard) return;
     const loginUrl = `${window.location.origin}/admin/login`;
-    const roleLabel = inviteCard.role === 'super_admin' ? 'Super Admin' : 'Admission Admin';
+    const roleLabel = inviteCard.role === 'super_admin' ? 'Super Admin' : 'Admin';
     const text = `Christ Mission School — ${roleLabel} Access\nPortal: ${loginUrl}\nName: ${inviteCard.fullName}\nUsername / Email: ${inviteCard.username} (${inviteCard.email})\nPassword: ${inviteCard.password}`;
-    navigator.clipboard.writeText(text);
+    void copyText(text);
     setCopiedInvite(true);
     setTimeout(() => setCopiedInvite(false), 2000);
   }
@@ -373,7 +377,7 @@ export function StaffUsersPage() {
         {[
           { label: 'Total Admin Accounts', val: users.length, icon: Users, tone: 'bg-[#1E3A5F]/10 text-[#1E3A5F]' },
           { label: 'Super Admins', val: superCount, icon: Shield, tone: 'bg-[#FDF8E7] text-[#997A18]' },
-          { label: 'Admission Admins', val: admAdminCount, icon: UserCheck, tone: 'bg-teal-50 text-teal-700' },
+          { label: 'Admins', val: admAdminCount, icon: UserCheck, tone: 'bg-teal-50 text-teal-700' },
           { label: 'Active Accounts', val: activeCount, icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-700' },
         ].map((card) => {
           const Icon = card.icon;
@@ -408,7 +412,7 @@ export function StaffUsersPage() {
             <UserCheck className="h-4 w-4 text-teal-600" /> Admin Permissions (up to 3 accounts)
           </p>
           <p className="mt-1 text-teal-900/80 leading-relaxed">
-            Works on admissions and, if allowed, News and Life at CMS. Each Admission Admin can be given only the actions they need (approve, verify documents, export, delete) when you create or edit the account.
+            Works on admissions and, if allowed, News and Life at CMS. Each Admin can be given only the actions they need (approve, verify documents, export, delete) when you create or edit the account.
           </p>
         </div>
       </section>
@@ -434,7 +438,7 @@ export function StaffUsersPage() {
             >
               <option value="ALL">All Roles</option>
               <option value="super_admin">Super Admin</option>
-              <option value="admission_admin">Admission Admin</option>
+              <option value="admission_admin">Admin</option>
             </select>
           </div>
           <div className="md:col-span-3">
@@ -486,7 +490,7 @@ export function StaffUsersPage() {
                           <div className="flex items-center gap-2">
                             <p className="font-semibold text-slate-900">{u.fullName}</p>
                             {isSelf && (
-                              <span className="rounded-full bg-[#1E3A5F]/10 px-2 py-0.2 text-[10px] font-bold text-[#1E3A5F]">
+                              <span className="rounded-full bg-[#1E3A5F]/10 px-2 py-0.5 text-[10px] font-bold text-[#1E3A5F]">
                                 You
                               </span>
                             )}
@@ -506,7 +510,7 @@ export function StaffUsersPage() {
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 border border-teal-200 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
-                          <UserCheck className="h-3 w-3" /> Admission Admin
+                          <UserCheck className="h-3 w-3" /> Admin
                         </span>
                       )}
                     </td>

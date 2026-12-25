@@ -42,6 +42,7 @@ import { useToast } from '../context/ToastContext';
 import { BLOCK_CATALOG, createBlockInstance } from '../components/web-control/blockCatalog';
 import { CanvasBlockRenderer } from '../components/web-control/CanvasBlockRenderer';
 import { InspectorPanel } from '../components/web-control/InspectorPanel';
+import { copyText } from '../lib/clipboard';
 
 const PAGE_OPTIONS: Array<{ slug: PageSlug; label: string }> = [
   { slug: 'home', label: 'Home' },
@@ -104,10 +105,16 @@ export function WebControlPage() {
   const { notify } = useToast();
 
   const [pagesMap, setPagesMap] = useState<Record<PageSlug, PageDocument> | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [activeSlug, setActiveSlug] = useState<PageSlug>('home');
-  const [blocks, setBlocks] = useState<PageBlock[]>([]);
-  const [historyPast, setHistoryPast] = useState<PageBlock[][]>([]);
-  const [historyFuture, setHistoryFuture] = useState<PageBlock[][]>([]);
+  const [history, setHistory] = useState<{
+    past: PageBlock[][];
+    present: PageBlock[];
+    future: PageBlock[][];
+  }>({ past: [], present: [], future: [] });
+  const blocks = history.present;
+  const historyPast = history.past;
+  const historyFuture = history.future;
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [device, setDevice] = useState<ViewportDevice>('desktop');
@@ -128,61 +135,79 @@ export function WebControlPage() {
     id: 'canvas-dropzone',
   });
 
-  useEffect(() => {
-    Promise.all([pagesApi.list(), mediaApi.list(), newsApi.list()]).then(
-      ([pages, media, news]) => {
+  const loadStudio = useCallback(() => {
+    setLoadError('');
+    Promise.all([pagesApi.list(), mediaApi.list(), newsApi.list()])
+      .then(([pages, media, news]) => {
         setPagesMap(pages);
         setMediaAssets(media);
         setLiveNews(news);
         const initial = pages.home?.blocks || [];
-        setBlocks(initial);
+        setHistory({ past: [], present: initial, future: [] });
         setSelectedId(initial[0]?.id || null);
-      }
-    );
-  }, []);
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Could not load Web Control Studio.';
+        setLoadError(msg);
+        notify('Could not load pages', msg, 'error');
+      });
+  }, [notify]);
+
+  useEffect(() => {
+    loadStudio();
+  }, [loadStudio]);
 
   const currentDoc = pagesMap?.[activeSlug] || null;
   const selectedBlock = blocks.find((b) => b.id === selectedId) || null;
 
   const commitBlocks = useCallback((updater: (prev: PageBlock[]) => PageBlock[]) => {
-    setBlocks((prev) => {
-      const next = updater(prev);
-      setHistoryPast((past) => [...past.slice(-24), prev]);
-      setHistoryFuture([]);
-      setDirty(true);
-      return next;
-    });
+    setHistory((h) => ({
+      past: [...h.past.slice(-24), h.present],
+      present: updater(h.present),
+      future: [],
+    }));
+    setDirty(true);
   }, []);
 
   const undo = useCallback(() => {
-    setHistoryPast((past) => {
-      if (past.length === 0) return past;
-      const previous = past[past.length - 1];
-      setBlocks((current) => {
-        setHistoryFuture((f) => [current, ...f]);
-        return previous;
-      });
-      setDirty(true);
-      return past.slice(0, -1);
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      return {
+        past: h.past.slice(0, -1),
+        present: previous,
+        future: [h.present, ...h.future],
+      };
     });
+    setDirty(true);
   }, []);
 
   const redo = useCallback(() => {
-    setHistoryFuture((future) => {
-      if (future.length === 0) return future;
-      const [next, ...rest] = future;
-      setBlocks((current) => {
-        setHistoryPast((p) => [...p, current]);
-        return next;
-      });
-      setDirty(true);
-      return rest;
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const [next, ...rest] = h.future;
+      return {
+        past: [...h.past, h.present],
+        present: next,
+        future: rest,
+      };
     });
+    setDirty(true);
   }, []);
 
-  // Keyboard shortcuts Ctrl+Z / Ctrl+Y
+  // Keyboard shortcuts Ctrl+Z / Ctrl+Y (skip when typing inside an input/textarea/contentEditable)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         if (e.shiftKey) {
           e.preventDefault();
@@ -201,13 +226,14 @@ export function WebControlPage() {
   }, [undo, redo]);
 
   function handleSwitchPage(slug: PageSlug) {
-    if (!pagesMap) return;
+    if (!pagesMap || slug === activeSlug) return;
+    if (dirty && !window.confirm('You have unsaved changes on this page. Discard them and switch pages?')) {
+      return;
+    }
     setActiveSlug(slug);
     const nextBlocks = pagesMap[slug]?.blocks || [];
-    setBlocks(nextBlocks);
+    setHistory({ past: [], present: nextBlocks, future: [] });
     setSelectedId(nextBlocks[0]?.id || null);
-    setHistoryPast([]);
-    setHistoryFuture([]);
     setDirty(false);
   }
 
@@ -322,6 +348,8 @@ export function WebControlPage() {
       setPagesMap((prev) => (prev ? { ...prev, [activeSlug]: updated } : prev));
       setDirty(false);
       notify('Draft saved', `${updated.title} page JSON schema saved as draft.`, 'info');
+    } catch (err) {
+      notify('Save failed', err instanceof Error ? err.message : 'Could not save draft.', 'error');
     } finally {
       setSaving(false);
     }
@@ -339,9 +367,29 @@ export function WebControlPage() {
         `${updated.title} layout is now live on the Christ Mission School website.`,
         'success'
       );
+    } catch (err) {
+      notify('Publish failed', err instanceof Error ? err.message : 'Could not publish page.', 'error');
     } finally {
       setPublishing(false);
     }
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8">
+        <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm space-y-3">
+          <p className="text-sm font-semibold text-slate-900">Could not load Web Control Studio</p>
+          <p className="text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadStudio}
+            className="rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142845]"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const pageSchemaJson = JSON.stringify(
@@ -660,7 +708,7 @@ export function WebControlPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(pageSchemaJson);
+                    void copyText(pageSchemaJson);
                     setCopiedJson(true);
                     setTimeout(() => setCopiedJson(false), 1800);
                   }}

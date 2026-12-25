@@ -73,6 +73,24 @@ export function PaymentBadge({
       </span>
     );
   }
+  if (bucket === 'Pending' && payment?.status === 'Verification Pending') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10.5px] font-semibold text-orange-800 whitespace-nowrap">
+        <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
+        {compact ? 'Fee to verify' : 'Payment reported — verify'}{amount > 0 ? ` · ₹${amount}` : ''}
+      </span>
+    );
+  }
+  if (payment?.status === 'Partially Paid') {
+    const paid = payment.amountPaid ?? 0;
+    const due = payment.balanceDue ?? Math.max(0, amount - paid);
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10.5px] font-semibold text-violet-800 whitespace-nowrap">
+        <span className="h-1.5 w-1.5 rounded-full bg-violet-500" />
+        {compact ? `Part paid · ₹${due} due` : `Partly paid ₹${paid} · ₹${due} due`}
+      </span>
+    );
+  }
   if (bucket === 'Paid') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 whitespace-nowrap">

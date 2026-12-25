@@ -11,6 +11,7 @@ import {
   ListOrdered,
   Quote,
 } from 'lucide-react';
+import { sanitizeRichHtml, safeVideoEmbedUrl } from '../../lib/sanitize';
 
 interface RichTextEditorProps {
   value: string;
@@ -22,47 +23,40 @@ export function RichTextEditor({ value, onChange, onPickMedia }: RichTextEditorP
   const editorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (editorRef.current && editorRef.current.innerHTML !== value) {
-      editorRef.current.innerHTML = value || '';
+    const clean = sanitizeRichHtml(value || '');
+    if (editorRef.current && editorRef.current.innerHTML !== clean) {
+      editorRef.current.innerHTML = clean;
     }
   }, [value]);
 
   const exec = (cmd: string, arg?: string) => {
     editorRef.current?.focus();
     document.execCommand(cmd, false, arg);
-    if (editorRef.current) onChange(editorRef.current.innerHTML);
+    if (editorRef.current) onChange(sanitizeRichHtml(editorRef.current.innerHTML));
   };
 
   const insertHtmlAtCursor = (html: string) => {
     editorRef.current?.focus();
-    document.execCommand('insertHTML', false, html);
-    if (editorRef.current) onChange(editorRef.current.innerHTML);
+    document.execCommand('insertHTML', false, sanitizeRichHtml(html));
+    if (editorRef.current) onChange(sanitizeRichHtml(editorRef.current.innerHTML));
   };
 
   const handleLink = () => {
     const url = window.prompt('Enter hyperlink URL (https://...):', 'https://');
-    if (url && /^https?:\/\//i.test(url)) {
-      exec('createLink', url);
+    if (url && /^https?:\/\//i.test(url.trim())) {
+      exec('createLink', url.trim());
     }
   };
 
   const handleEmbedVideo = () => {
     const raw = window.prompt('Enter YouTube or Vimeo URL to embed:');
     if (!raw) return;
-    const yt = raw.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-    const vm = raw.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-    const embedUrl = yt
-      ? `https://www.youtube.com/embed/${yt[1]}`
-      : vm
-        ? `https://player.vimeo.com/video/${vm[1]}`
-        : null;
+    const embedUrl = safeVideoEmbedUrl(raw);
     if (!embedUrl) {
-      window.alert('Please provide a valid YouTube or Vimeo link.');
+      window.alert('Please provide a valid HTTPS YouTube or Vimeo link.');
       return;
     }
-    insertHtmlAtCursor(
-      `<div style="margin:12px 0;aspect-ratio:16/9;"><iframe src="${embedUrl}" style="width:100%;height:100%;border-radius:10px;border:0;" allowfullscreen></iframe></div><p></p>`
-    );
+    insertHtmlAtCursor(`<iframe src="${embedUrl}" title="Embedded video" allowfullscreen></iframe><p></p>`);
   };
 
   return (
@@ -138,8 +132,22 @@ export function RichTextEditor({ value, onChange, onPickMedia }: RichTextEditorP
         ref={editorRef}
         contentEditable
         suppressContentEditableWarning
+        onPaste={(e) => {
+          e.preventDefault();
+          const html = e.clipboardData.getData('text/html');
+          const text = e.clipboardData.getData('text/plain');
+          if (html) {
+            insertHtmlAtCursor(sanitizeRichHtml(html));
+          } else if (text) {
+            document.execCommand('insertText', false, text);
+            if (editorRef.current) onChange(sanitizeRichHtml(editorRef.current.innerHTML));
+          }
+        }}
         onInput={() => {
           if (editorRef.current) onChange(editorRef.current.innerHTML);
+        }}
+        onBlur={() => {
+          if (editorRef.current) onChange(sanitizeRichHtml(editorRef.current.innerHTML));
         }}
         className="cms-prose min-h-[200px] max-h-[340px] overflow-y-auto px-4 py-3 text-sm focus:outline-none"
       />

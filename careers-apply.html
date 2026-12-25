@@ -100,10 +100,10 @@
             <p class="text-sm text-slate-700">Submit at Christ Mission School, Mirganj, Purnea, during office hours.</p>
           </div>
         </div>
-        <a href="#" class="inline-flex items-center gap-2 bg-slate-900 text-white px-7 py-3.5 rounded-xl font-semibold hover:bg-slate-800 transition-colors">
-          <i class="fas fa-download"></i> Download form CMS-JOB-01001
-        </a>
-        <p class="text-xs text-slate-500 mt-6">Replace the link above with your official PDF when available.</p>
+        <div class="inline-flex items-center gap-2 bg-slate-100 text-slate-800 px-5 py-3 rounded-xl text-sm font-semibold border border-slate-200">
+          <i class="fas fa-building text-blue-600"></i> Collect printed form CMS-JOB-01001 at the School Office (Mon–Sat, 8:30 AM – 2:00 PM)
+        </div>
+        <p class="text-xs text-slate-500 mt-4">Or switch to <strong>Online application</strong> above to submit directly with your PDF/DOCX résumé.</p>
       </div>
     </section>
 
@@ -160,7 +160,7 @@
             </div>
             <div>
               <label class="text-sm font-semibold text-slate-600" for="c_mobile">Mobile <span class="text-red-500">*</span></label>
-              <input type="tel" name="c_mobile" id="c_mobile" inputmode="numeric" maxlength="10" required class="mt-1 w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" placeholder="10-digit number" />
+              <input type="tel" name="c_mobile" id="c_mobile" inputmode="tel" maxlength="15" required class="mt-1 w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" placeholder="10-digit number (e.g. 9876543210)" />
             </div>
             <div>
               <label class="text-sm font-semibold text-slate-600" for="c_email">Email <span class="text-red-500">*</span></label>
@@ -228,7 +228,7 @@
             </div>
             <div>
               <label class="text-sm font-semibold text-slate-600" for="c_year">Year of passing</label>
-              <input type="number" name="c_year" id="c_year" min="1980" max="2026" placeholder="YYYY" class="mt-1 w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" />
+              <input type="number" name="c_year" id="c_year" min="1980" max="2035" placeholder="YYYY" class="mt-1 w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" />
             </div>
           </div>
         </div>
@@ -313,8 +313,8 @@
     </section>
   </main>
 
-  <div class="pay-overlay careers-success" id="careersSuccess" hidden>
-    <div class="pay-overlay__box pay-overlay__box--success max-w-md w-full">
+  <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" id="careersSuccess" role="dialog" aria-modal="true" aria-label="Application submitted" hidden>
+    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 p-8 text-center max-w-md w-full">
       <div class="careers-success__icon mb-3 flex justify-center" aria-hidden="true">
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
           <circle cx="32" cy="32" r="30" fill="#E8F5E9" stroke="#2E7D32" stroke-width="2"/>
@@ -407,10 +407,13 @@
           return;
         }
         if (input.type === "file") {
+          var dropBox = document.getElementById("resumeDrop");
           if (!input.files || !input.files.length) {
-            input.classList.add("ring-2", "ring-red-400");
+            if (dropBox && dropBox.parentElement) dropBox.parentElement.classList.add("ring-2", "ring-red-400");
             ok = false;
-          } else input.classList.remove("ring-2", "ring-red-400");
+          } else if (dropBox && dropBox.parentElement) {
+            dropBox.parentElement.classList.remove("ring-2", "ring-red-400");
+          }
           return;
         }
         if (!(input.value || "").trim()) {
@@ -418,6 +421,27 @@
           ok = false;
         } else input.classList.remove("ring-2", "ring-red-400");
       });
+      if (step === 1 && ok) {
+        var mobInput = document.getElementById("c_mobile");
+        var emailInput = document.getElementById("c_email");
+        var mobDigits = String((mobInput && mobInput.value) || "").replace(/\D/g, "");
+        if (mobDigits.length === 12 && mobDigits.indexOf("91") === 0) mobDigits = mobDigits.slice(2);
+        else if (mobDigits.length === 11 && mobDigits.indexOf("0") === 0) mobDigits = mobDigits.slice(1);
+        if (!/^[6-9]\d{9}$/.test(mobDigits)) {
+          if (mobInput) mobInput.classList.add("ring-2", "ring-red-400");
+          alert("Please enter a valid 10-digit Indian mobile number.");
+          ok = false;
+        } else if (mobInput) {
+          mobInput.value = mobDigits;
+          mobInput.classList.remove("ring-2", "ring-red-400");
+        }
+        var em = String((emailInput && emailInput.value) || "").trim();
+        if (ok && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) {
+          if (emailInput) emailInput.classList.add("ring-2", "ring-red-400");
+          alert("Please enter a valid email address.");
+          ok = false;
+        }
+      }
       if (step === 2 && isTeachingRole()) {
         var sub = (document.getElementById("c_subject").value || "").trim();
         if (!sub) {
@@ -428,13 +452,22 @@
       return ok;
     }
 
-    function changeStep(delta) {
-      if (delta === 1 && !validateStep(currentStep)) return;
+    function goToStep(targetStep) {
+      var clamped = Math.max(1, Math.min(totalSteps, Number(targetStep) || 1));
       var sections = document.querySelectorAll(".form-section");
-      sections[currentStep - 1].classList.remove("active");
-      currentStep += delta;
-      sections[currentStep - 1].classList.add("active");
+      sections.forEach(function (s, idx) {
+        s.classList.toggle("active", idx === clamped - 1);
+      });
+      currentStep = clamped;
       updateUI();
+    }
+    window.cmsCareersGoToStep = goToStep;
+
+    function changeStep(delta) {
+      var next = currentStep + delta;
+      if (next < 1 || next > totalSteps) return;
+      if (delta === 1 && !validateStep(currentStep)) return;
+      goToStep(next);
     }
 
     function updateUI() {
@@ -461,18 +494,16 @@
     toggleTeacherFields();
   </script>
   <script src="script.js" defer></script>
-  <script defer>
+  <script>
     window.addEventListener("DOMContentLoaded", function () {
+      var yearInput = document.getElementById("c_year");
+      if (yearInput) yearInput.max = String(new Date().getFullYear() + 1);
       var btn = document.getElementById("careersDoneBtn");
       if (!btn) return;
       btn.addEventListener("click", function () {
         window.setTimeout(function () {
-          if (typeof currentStep === "undefined") return;
-          currentStep = 1;
-          document.querySelectorAll(".form-section").forEach(function (s, idx) {
-            s.classList.toggle("active", idx === 0);
-          });
-          if (typeof updateUI === "function") updateUI();
+          if (typeof goToStep === "function") goToStep(1);
+          if (typeof toggleTeacherFields === "function") toggleTeacherFields();
         }, 80);
       });
     });

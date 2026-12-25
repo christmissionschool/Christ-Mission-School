@@ -476,7 +476,7 @@
       <p style="margin:12px 0 0;font-size:12px;color:#64748b;">
         Need your Application ID? Check the confirmation message or call the Admissions Desk at <strong>+91 77829 54214</strong>.
       </p>
-      <div id="trkErrorBox" class="trk-alert trk-alert--error" style="margin-top:14px;margin-bottom:0;" hidden></div>
+      <div id="trkErrorBox" class="trk-alert trk-alert--error" role="alert" style="margin-top:14px;margin-bottom:0;" hidden></div>
     </section>
 
     <!-- Live Status Result Card -->
@@ -510,6 +510,14 @@
         <a id="trkCompletePayLink" href="payment.html" class="trk-btn trk-btn--emerald no-print" style="padding:9px 16px;font-size:12.5px;white-space:nowrap;">
           Complete Payment →
         </a>
+      </div>
+
+      <!-- Office Remarks Callout (shown when staff leaves public guidance for the parent) -->
+      <div id="trkRemarksAlert" class="trk-alert" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;" hidden>
+        <div style="flex:1;">
+          <strong>Note from Admissions Office</strong>
+          <div id="resOfficeRemarks" style="margin-top:3px;"></div>
+        </div>
       </div>
 
       <!-- Visual 4-Stage Timeline -->
@@ -596,7 +604,16 @@
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function safePhotoUrl(url) {
+        var u = String(url || '').trim();
+        if (!u || /[\s"'<>`]/.test(u)) return '';
+        if (/^\/(uploads|assets)\//.test(u) && u.indexOf('..') === -1) return u;
+        if (/^https:\/\//i.test(u)) return u;
+        return '';
       }
 
       function fmtDate(iso) {
@@ -617,7 +634,13 @@
         var isRejected = st === 'Rejected';
         var isConfirmed = st === 'Confirmed / Enrolled' || st === 'Approved';
         var isInterview = st === 'Interview Scheduled' || isConfirmed;
-        var isReview = st === 'Contacted' || st === 'Under Review' || isInterview || isRejected;
+        var isReview =
+          st === 'Contacted' ||
+          st === 'Under Review' ||
+          st === 'Documents Required' ||
+          st === 'Waitlisted' ||
+          isInterview ||
+          isRejected;
 
         var steps = [
           {
@@ -628,8 +651,15 @@
           },
           {
             num: '2',
-            title: 'Under Review',
-            desc: isReview ? 'Screening documents & eligibility' : 'Queued for officer verification',
+            title: st === 'Documents Required' ? 'Documents Required' : st === 'Waitlisted' ? 'Waitlisted' : 'Under Review',
+            desc:
+              st === 'Documents Required'
+                ? 'Please submit the requested documents to the office'
+                : st === 'Waitlisted'
+                  ? 'Application is on the session waitlist'
+                  : isReview
+                    ? 'Screening documents & eligibility'
+                    : 'Queued for officer verification',
             state: isInterview || isConfirmed ? 'done' : isReview ? 'active' : 'upcoming',
           },
           {
@@ -688,11 +718,12 @@
         document.getElementById('resSessionYear').textContent = rec.sessionYear || '2026–2027';
         document.getElementById('resSubmittedAt').textContent = 'Submitted ' + fmtDate(rec.submittedAt);
 
-        // Student Passport Photo or Initials
+        // Student Passport Photo or Initials (strict URL allowlist)
         var photoSlot = document.getElementById('trkPhotoSlot');
-        if (rec.student.photoUrl) {
+        var cleanPhoto = safePhotoUrl(rec.student.photoUrl);
+        if (cleanPhoto) {
           photoSlot.innerHTML =
-            '<img src="' + esc(rec.student.photoUrl) + '" alt="' + esc(rec.student.fullName) + '" class="trk-photo" />';
+            '<img src="' + esc(cleanPhoto) + '" alt="' + esc(rec.student.fullName) + '" class="trk-photo" />';
         } else {
           var initials = String(rec.student.fullName || 'S')
             .trim()
@@ -703,6 +734,20 @@
             .toUpperCase();
           photoSlot.innerHTML = '<div class="trk-photo-fallback">' + esc(initials) + '</div>';
         }
+
+        // Office Remarks (when provided by admissions staff)
+        var remarksAlert = document.getElementById('trkRemarksAlert');
+        var remarksText = document.getElementById('resOfficeRemarks');
+        if (remarksAlert && remarksText) {
+          if (rec.remarks && String(rec.remarks).trim()) {
+            remarksText.textContent = String(rec.remarks).trim();
+            remarksAlert.hidden = false;
+          } else {
+            remarksAlert.hidden = true;
+          }
+        }
+
+        var tokenQs = rec.checkoutToken ? '&token=' + encodeURIComponent(rec.checkoutToken) : '';
 
         // Payment Badge
         var payBadge = document.getElementById('resPaymentBadge');
@@ -720,6 +765,23 @@
             '₹' + rec.payment.amount + ' Paid via ' + (rec.payment.method || 'Online');
           document.getElementById('resTxnRef').textContent = rec.payment.reference || '—';
           payPendingAlert.hidden = true;
+        } else if (rec.payment.status === 'Partially Paid') {
+          payBadge.className = 'trk-pill trk-pill--pending';
+          payBadge.textContent = 'Partly Paid · ₹' + rec.payment.balanceDue + ' due';
+          document.getElementById('resFeeDetail').textContent =
+            '₹' + rec.payment.amountPaid + ' paid of ₹' + rec.payment.amount + ' — balance ₹' + rec.payment.balanceDue + ' due';
+          document.getElementById('resTxnRef').textContent = rec.payment.reference || '—';
+          payPendingAlert.hidden = false;
+          document.getElementById('trkCompletePayLink').href =
+            'payment.html?appId=' + encodeURIComponent(rec.id) + tokenQs;
+        } else if (rec.payment.status === 'Verification Pending') {
+          payBadge.className = 'trk-pill trk-pill--pending';
+          payBadge.textContent = 'Payment Under Verification · ₹' + rec.payment.amount;
+          document.getElementById('resFeeDetail').textContent =
+            '₹' + rec.payment.amount + ' reported via ' + (rec.payment.method === 'Manual Offline' ? 'School Office' : (rec.payment.method || 'UPI')) +
+            ' — the school office is verifying it';
+          document.getElementById('resTxnRef').textContent = rec.payment.reference || '—';
+          payPendingAlert.hidden = true;
         } else {
           payBadge.className = 'trk-pill trk-pill--pending';
           payBadge.textContent = 'Payment Pending · ₹' + rec.payment.amount;
@@ -728,7 +790,7 @@
           document.getElementById('resTxnRef').textContent = 'Awaiting Checkout';
           payPendingAlert.hidden = false;
           document.getElementById('trkCompletePayLink').href =
-            'payment.html?appId=' + encodeURIComponent(rec.id);
+            'payment.html?appId=' + encodeURIComponent(rec.id) + tokenQs;
         }
 
         // Status Badge
@@ -772,7 +834,7 @@
           body: JSON.stringify({ applicationId: appId, phone: phone }),
         })
           .then(function (r) {
-            return r.json().then(function (data) {
+            return r.json().catch(function () { return {}; }).then(function (data) {
               return { ok: r.ok, data: data };
             });
           })
@@ -819,15 +881,21 @@
           window.print();
           return;
         }
-        var photoHtml = rec.student.photoUrl
-          ? '<img src="' + esc(rec.student.photoUrl) + '" style="width:110px;height:142px;object-fit:cover;border-radius:10px;border:2px solid #1E3A5F;" />'
+        win.opener = null;
+        var cleanSlipPhoto = safePhotoUrl(rec.student.photoUrl);
+        var photoHtml = cleanSlipPhoto
+          ? '<img src="' + esc(cleanSlipPhoto) + '" alt="' + esc(rec.student.fullName) + '" style="width:110px;height:142px;object-fit:cover;border-radius:10px;border:2px solid #1E3A5F;" />'
           : '<div style="width:110px;height:142px;border:2px dashed #94a3b8;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748b;">Paste Photo</div>';
         var feeStr =
           rec.payment.status === 'Free'
             ? 'No Fee Required (Fee Disabled)'
             : rec.payment.status === 'Paid'
               ? '₹' + rec.payment.amount + ' PAID via ' + (rec.payment.method || 'Online') + ' (Ref: ' + (rec.payment.reference || '—') + ')'
-              : '₹' + rec.payment.amount + ' (Payment Pending)';
+              : rec.payment.status === 'Partially Paid'
+                ? '₹' + rec.payment.amountPaid + ' paid of ₹' + rec.payment.amount + ' (Balance ₹' + rec.payment.balanceDue + ' due · Ref: ' + (rec.payment.reference || '—') + ')'
+                : rec.payment.status === 'Verification Pending'
+                  ? '₹' + rec.payment.amount + ' reported (Ref: ' + (rec.payment.reference || '—') + ') — under verification'
+                  : '₹' + rec.payment.amount + ' (Payment Pending)';
         var intHtml =
           rec.interview && rec.interview.date
             ? '<div style="margin-top:16px;padding:12px 16px;border-radius:10px;background:#FDF8E7;border:1px solid #D4AF37;"><strong>Scheduled Interview / Interaction:</strong> ' +
@@ -846,7 +914,7 @@
           '.foot{display:flex;justify-content:space-between;margin-top:42px;padding-top:14px;border-top:1px dashed #cbd5e1;font-size:12px;color:#475569;}' +
           '@media print{.no-print{display:none;}body{padding:0;}}</style></head><body>' +
           '<div class="sheet"><div class="head"><div style="display:flex;align-items:center;gap:12px;">' +
-          '<img src="/assets/cms-logo.png" style="width:52px;height:52px;background:#fff;border-radius:10px;padding:4px;" />' +
+          '<img src="/assets/cms-logo.png" alt="Christ Mission School logo" style="width:52px;height:52px;background:#fff;border-radius:10px;padding:4px;" />' +
           '<div><div style="font-size:20px;font-weight:700;">CHRIST MISSION SCHOOL</div>' +
           '<div style="font-size:12px;color:#F6DF8F;">India Mission Campus, Mirganj, Purnea, Bihar – 854304</div></div></div>' +
           '<div style="text-align:right;"><div style="font-size:10.5px;color:#F6DF8F;text-transform:uppercase;letter-spacing:.08em;">Admission Confirmation Slip</div>' +
@@ -867,10 +935,12 @@
           '<div class="foot"><div>Track live online: /admission-status</div><div>Admissions Helpline: +91 77829 54214</div></div>' +
           '</div></div>' +
           '<div class="no-print" style="text-align:center;margin-top:18px;">' +
-          '<button onclick="window.print()" style="background:#1E3A5F;color:#fff;border:0;padding:10px 22px;border-radius:10px;font-weight:700;cursor:pointer;">Print / Save as PDF</button>' +
+          '<button id="cmsSlipPrintBtn" style="background:#1E3A5F;color:#fff;border:0;padding:10px 22px;border-radius:10px;font-weight:700;cursor:pointer;">Print / Save as PDF</button>' +
           '</div></body></html>'
         );
         win.document.close();
+        var printBtn = win.document.getElementById('cmsSlipPrintBtn');
+        if (printBtn) printBtn.addEventListener('click', function () { win.print(); });
       });
 
       // Auto-hydrate if arriving from Admissions Form or Payment Checkout
@@ -885,7 +955,15 @@
         if (raw) latestReceipt = JSON.parse(raw);
       } catch (e) {}
 
-      if (qSubmitted === 'free' || qSubmitted === 'paid') {
+      // Prefer phone stored in sessionStorage over URL query, and strip sensitive query params from browser URL bar
+      var phoneDigits = String(qPhone || (latestReceipt && latestReceipt.phone) || '').replace(/\D/g, '').slice(-10);
+      if (qPhone && window.history && typeof window.history.replaceState === 'function') {
+        params.delete('phone');
+        var cleanQs = params.toString();
+        window.history.replaceState({}, document.title, window.location.pathname + (cleanQs ? '?' + cleanQs : ''));
+      }
+
+      if (qSubmitted === 'free' || qSubmitted === 'paid' || qSubmitted === 'reported') {
         celebration.hidden = false;
         if (qSubmitted === 'free') {
           document.getElementById('trkBannerTitle').textContent =
@@ -894,6 +972,11 @@
           document.getElementById('trkBannerText').textContent =
             (latestReceipt && latestReceipt.confirmationMessage) ||
             'Your admission application has been received without any fee. Download your confirmation slip below and track live progress anytime.';
+        } else if (qSubmitted === 'reported') {
+          document.getElementById('trkBannerTitle').textContent =
+            'Payment Details Submitted — Verification Pending';
+          document.getElementById('trkBannerText').textContent =
+            'Thank you! Your application and payment reference have been received. Our school office will verify the reference and update your payment status shortly.';
         } else {
           document.getElementById('trkBannerTitle').textContent =
             'Payment Verified & Application Submitted!';
@@ -902,10 +985,10 @@
         }
       }
 
-      if (qId && qPhone) {
+      if (qId && phoneDigits.length === 10) {
         appInput.value = qId;
-        phoneInput.value = qPhone;
-        runLookup(qId, qPhone);
+        phoneInput.value = phoneDigits;
+        runLookup(qId, phoneDigits);
       } else if (qId) {
         appInput.value = qId;
       }

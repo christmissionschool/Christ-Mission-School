@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const security = require('./security');
 
 const CAREER_STATUSES = ['New', 'Under Review', 'Shortlisted', 'Interview Scheduled', 'On Hold', 'Hired', 'Rejected'];
 const PAYMENT_STATUSES = ['Initiated', 'Paid', 'Failed', 'Refunded', 'Cancelled'];
@@ -21,7 +22,7 @@ const RESUME_TYPES = {
 };
 
 function str(v, max = 500) {
-  if (v === undefined || v === null) return '';
+  if (v === undefined || v === null || typeof v === 'object') return '';
   return String(v).trim().slice(0, max);
 }
 
@@ -35,7 +36,7 @@ function classifyPurpose(purpose) {
 
 function createLedger(store) {
   /** Record a payment the moment the gateway hand-off starts. Never throws. */
-  function recordInitiated({ orderId, amount, purpose, name, email, phone, method, admissionId, gatewayMode }) {
+  function recordInitiated({ orderId, amount, currency, purpose, name, email, phone, method, admissionId, gatewayMode }) {
     try {
       const list = store.getPayments();
       if (list.some((p) => p.id === orderId)) return;
@@ -44,7 +45,7 @@ function createLedger(store) {
         type: classifyPurpose(purpose),
         purpose: str(purpose, 120) || 'Online payment',
         amount: Number(amount) || 0,
-        currency: 'INR',
+        currency: str(currency, 8).toUpperCase() || 'INR',
         status: 'Initiated',
         method: str(method, 40) || 'Online Gateway',
         source: 'gateway',
@@ -107,25 +108,25 @@ function createLedger(store) {
   return { recordInitiated, recordGatewayResult };
 }
 
-function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntry }) {
+function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntry, auditLog, uploadJsonLimit }) {
   const RESUME_DIR = path.join(store.DATA_DIR, 'career-resumes');
 
   function saveResume(appId, resume) {
     if (!resume || typeof resume.dataUrl !== 'string' || !resume.dataUrl.startsWith('data:')) {
       return null;
     }
-    const m = resume.dataUrl.match(/^data:([^;,]+);base64,(.+)$/);
-    if (!m) return null;
-    const mime = m[1];
-    const ext = RESUME_TYPES[mime] || path.extname(String(resume.name || '')).toLowerCase();
-    if (!['.pdf', '.doc', '.docx'].includes(ext)) return null;
-    const buf = Buffer.from(m[2], 'base64');
-    if (buf.length === 0 || buf.length > MAX_RESUME_BYTES) return null;
+    const buf = security.decodeDataUrl(resume.dataUrl);
+    if (!buf || buf.length === 0 || buf.length > MAX_RESUME_BYTES) return null;
+    // Verify real magic bytes (PDF, OLE2 .doc, OOXML .docx) — never trust client MIME or filename extension
+    const sniffed = security.sniffDocument(buf);
+    if (!sniffed) {
+      return { error: 'Resume must be a valid PDF, DOC, or DOCX file (under 5 MB).' };
+    }
     if (!fs.existsSync(RESUME_DIR)) fs.mkdirSync(RESUME_DIR, { recursive: true });
     const safeId = appId.replace(/[^A-Za-z0-9-]/g, '');
-    const fileName = `${safeId}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const fileName = `${safeId}-${crypto.randomBytes(4).toString('hex')}${sniffed.ext}`;
     fs.writeFileSync(path.join(RESUME_DIR, fileName), buf);
-    return { storedFile: fileName, mime: RESUME_TYPES[mime] ? mime : 'application/octet-stream' };
+    return { storedFile: fileName, mime: sniffed.mime, size: buf.length };
   }
 
   function normalizeCareer(raw, existingIds) {
@@ -133,14 +134,15 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     const position = raw.position || {};
     const education = raw.education || {};
     const experience = raw.experience || {};
-    let id = str(raw.id, 40).replace(/[^A-Za-z0-9-]/g, '');
-    if (!id || existingIds.has(id)) {
-      id = `CMS-C-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`;
-    }
+    // Always generate application ID and timestamp server-side (never trust client-chosen ID/date)
+    let id = '';
+    do {
+      id = `CMS-C-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    } while (existingIds.has(id));
     const fee = raw.feePayment && typeof raw.feePayment === 'object' ? raw.feePayment : null;
     return {
       id,
-      createdAt: raw.createdAt && !isNaN(Date.parse(raw.createdAt)) ? new Date(raw.createdAt).toISOString() : new Date().toISOString(),
+      createdAt: new Date().toISOString(),
       status: 'New',
       personal: {
         name: str(personal.name, 120),
@@ -179,45 +181,42 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
         ? {
             reference: str(fee.transactionReference || fee.reference, 80),
             method: str(fee.paymentMethod || fee.method, 40),
-            amount: Number(fee.amount) || 100,
+            amount: Number(fee.amount) || 0,
             paidAt: str(fee.paidAt, 40),
+            verified: false,
           }
         : null,
       notes: '',
       rating: 0,
-      source: str(raw.source, 40) || 'Website',
+      source: 'Website',
       auditLog: [],
     };
   }
 
   /* ---------------- PUBLIC: careers form submission ---------------- */
-  const recentSubmits = new Map(); // ip -> [timestamps]; light abuse protection
-  app.post('/api/public/careers', (req, res) => {
-    const ip = req.ip || 'unknown';
-    const now = Date.now();
-    const recent = (recentSubmits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
-    if (recent.length >= 10) {
-      return res.status(429).json({ success: false, message: 'Too many submissions. Please try again later.' });
-    }
-    recent.push(now);
-    recentSubmits.set(ip, recent);
-
+  const careersSubmitLimiter = security.createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    message: 'Too many submissions. Please try again later.',
+  });
+  const careerMiddlewares = uploadJsonLimit ? [careersSubmitLimiter, uploadJsonLimit] : [careersSubmitLimiter];
+  app.post('/api/public/careers', ...careerMiddlewares, (req, res) => {
     const raw = req.body || {};
     if (!raw.personal || !str(raw.personal.name) || !(str(raw.personal.mobile) || str(raw.personal.email))) {
       return res.status(400).json({ success: false, message: 'Name and a phone number or email are required.' });
     }
     const list = store.getCareers();
-    const existing = list.find((c) => raw.id && c.id === raw.id);
-    if (existing) {
-      return res.json({ success: true, data: { id: existing.id }, duplicate: true });
-    }
     const item = normalizeCareer(raw, new Set(list.map((c) => c.id)));
-    if (raw.resume) {
+    if (raw.resume && raw.resume.dataUrl) {
       try {
         const saved = saveResume(item.id, raw.resume);
+        if (saved && saved.error) {
+          return res.status(400).json({ success: false, message: saved.error });
+        }
         if (saved) Object.assign(item.resume, saved);
       } catch (err) {
         console.error('Could not store resume file:', err.message);
+        return res.status(400).json({ success: false, message: 'Resume file could not be processed. Please upload a valid PDF, DOC, or DOCX.' });
       }
     }
     item.auditLog.unshift(
@@ -271,6 +270,9 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     next.auditLog = [...logs, ...(prev.auditLog || [])];
     list[idx] = next;
     store.saveCareers(list);
+    if (auditLog && logs.length > 0) {
+      auditLog.record(req, { action: 'Career Application Updated', module: 'careers', target: next.id, details: logs.map((l) => l.details).join(' ') });
+    }
     res.json({ success: true, data: next });
   });
 
@@ -304,6 +306,9 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
       const f = path.join(RESUME_DIR, path.basename(target.resume.storedFile));
       try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch { /* keep going */ }
     }
+    if (auditLog) {
+      auditLog.record(req, { action: 'Career Application Deleted', module: 'careers', target: target.id, details: `Deleted job application for ${target.personal?.name || target.id}.` });
+    }
     res.json({ success: true });
   });
 
@@ -314,10 +319,15 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     }
     const f = path.join(RESUME_DIR, path.basename(item.resume.storedFile));
     if (!fs.existsSync(f)) return res.status(404).json({ success: false, message: 'Resume file missing.' });
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Type', item.resume.mime || 'application/octet-stream');
     const downloadName = (item.resume.name || path.basename(f)).replace(/[^A-Za-z0-9._ -]/g, '_');
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-    fs.createReadStream(f).pipe(res);
+    res.sendFile(f, (err) => {
+      if (err && !res.headersSent) {
+        res.status(err.statusCode || 500).json({ success: false, message: 'Could not read resume file.' });
+      }
+    });
   });
 
   /* ---------------- ADMIN: payments & donations ---------------- */
@@ -366,6 +376,9 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     const list = store.getPayments();
     list.unshift(item);
     store.savePayments(list);
+    if (auditLog) {
+      auditLog.record(req, { action: 'Offline Payment Recorded', module: 'payments', target: item.id, details: `Recorded ₹${item.amount} (${item.type}, ${item.method}) from ${item.payer.name}.` });
+    }
     res.status(201).json({ success: true, data: item });
   });
 
@@ -396,6 +409,9 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     next.auditLog = [...logs, ...(prev.auditLog || [])];
     list[idx] = next;
     store.savePayments(list);
+    if (auditLog && logs.length > 0) {
+      auditLog.record(req, { action: 'Payment Record Updated', module: 'payments', target: next.id, details: logs.map((l) => l.details).join(' ') });
+    }
     res.json({ success: true, data: next });
   });
 }

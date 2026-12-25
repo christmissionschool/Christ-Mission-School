@@ -74,6 +74,8 @@ export interface AdmissionDocument {
   size: number;
   url?: string;
   missingFile?: boolean;
+  physicalCopy?: boolean;
+  key?: string;
   uploadedAt?: string;
   verification?: {
     status: DocumentVerificationStatus;
@@ -149,12 +151,36 @@ export interface Admission {
   payment: {
     amount: number;
     currency: string;
-    status: 'Paid' | 'Pending' | 'Failed' | 'Free' | 'Free / Waived' | 'Verification Pending';
+    status: 'Paid' | 'Partially Paid' | 'Pending' | 'Failed' | 'Free' | 'Free / Waived' | 'Verification Pending';
     method: string;
     reference: string;
     paidAt?: string;
+    /* Office (Admission Entry) payments */
+    channel?: 'Cash' | 'Online';
+    mode?: string;
+    feeBase?: number;
+    discount?: number;
+    adjustmentReason?: string;
+    amountTotal?: number;
+    amountPaid?: number;
+    balanceDue?: number;
+    receiptNumber?: string;
+    transactionRef?: string;
+    paymentProofUrl?: string;
+    cashConfirmed?: boolean;
+    receivedBy?: string;
+    collectedAt?: string;
+    verifiedBy?: string;
+    verifiedAt?: string;
+    paymentLink?: string;
+    onlineStatus?: string;
   };
-  submissionState?: 'Submitted (No Fee Required)' | 'Payment Pending' | 'Submitted (Paid)';
+  submissionState?: string;
+  entrySource?: 'admin_panel' | string;
+  enteredBy?: string;
+  enteredByName?: string;
+  enteredAt?: string;
+  documentsVerified?: string[];
   documents: AdmissionDocument[];
   notes: string;
   interview: InterviewSchedule | null;
@@ -737,6 +763,8 @@ export interface GatewayTestResult {
 export type ConvenienceFeeBearer = 'SCHOOL' | 'USER';
 export type ConvenienceFeeType = 'PERCENT' | 'FLAT';
 export type GatewayConfigStatus = 'Active' | 'Configured' | 'Not Configured';
+export type GatewayConnectionStatus = 'Connected' | 'Disconnected' | 'Error';
+export type GatewayCurrency = 'INR' | 'USD' | 'EUR' | 'GBP';
 
 export interface GatewayCredentialFieldView {
   key: string;
@@ -748,6 +776,58 @@ export interface GatewayCredentialFieldView {
   value: string;
   maskedValue: string;
   isSet: boolean;
+}
+
+export interface GatewayEnvironmentView {
+  mode: 'test' | 'live';
+  configured: boolean;
+  credentialFields: GatewayCredentialFieldView[];
+  hasWebhookSecret: boolean;
+  maskedWebhookSecret: string;
+  lastTestAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string;
+}
+
+export interface WebhookEventStatus {
+  key: string;
+  label: string;
+  required: boolean;
+  receivedCount: number;
+  lastReceivedAt: string | null;
+}
+
+export interface GatewayErrorLogEntry {
+  id: string;
+  kind: 'checkout' | 'webhook';
+  gatewayId: string;
+  providerName: string;
+  displayName: string;
+  eventName: string;
+  orderId: string;
+  applicationId: string;
+  amount: number;
+  errorCode: string;
+  errorMessage: string;
+  actionableHint: string;
+  retryable: boolean;
+  resolved: boolean;
+  retriedAt: string | null;
+  timestamp: string;
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  mode: 'test' | 'live';
+  action: 'simulate' | 'verify';
+  providerName: string;
+  displayName: string;
+  eventName?: string;
+  headerName: string;
+  signaturePreview?: string;
+  reason: string;
+  latencyMs: number;
+  testedAt: string;
 }
 
 export interface CustomUpiMeta {
@@ -770,12 +850,21 @@ export interface PaymentGatewayConfigView {
   isFallback: boolean;
   isTestMode: boolean;
   status: GatewayConfigStatus;
+  connectionStatus: GatewayConnectionStatus;
   configured: boolean;
+  currency: GatewayCurrency;
+  autoGenerateReceipt: boolean;
   credentialFields: GatewayCredentialFieldView[];
   hasWebhookSecret: boolean;
   maskedWebhookSecret: string;
+  environments: {
+    test: GatewayEnvironmentView;
+    live: GatewayEnvironmentView;
+  };
   webhookUrl: string;
+  webhookSignatureHeader: string;
   webhookInstructions: string;
+  webhookEventChecklist: WebhookEventStatus[];
   convenienceFeeBearer: ConvenienceFeeBearer;
   convenienceFeeType: ConvenienceFeeType;
   convenienceFeePercent: number;
@@ -784,6 +873,9 @@ export interface PaymentGatewayConfigView {
   lastTestAt: string | null;
   lastTestOk: boolean | null;
   lastTestMessage: string;
+  lastSuccessAt: string | null;
+  lastWebhookAt: string | null;
+  lastErrorMessage: string;
   updatedBy: string;
   updatedAt: string | null;
 }
@@ -801,6 +893,10 @@ export interface GatewayHealth24h {
   avgLatencyMs: number;
   successRate: number | null;
   healthStatus: 'healthy' | 'degraded' | 'down' | 'idle';
+  lastSuccessAt: string | null;
+  lastWebhookAt: string | null;
+  lastErrorAt: string | null;
+  lastErrorMessage: string;
 }
 
 export interface PaymentGatewayDashboardData {
@@ -809,18 +905,30 @@ export interface PaymentGatewayDashboardData {
   encryptionAlgorithm: string;
   encryptionKeySource: 'env' | 'local-keystore';
   cacheTtlSeconds: number;
+  supportedCurrencies: GatewayCurrency[];
   gateways: PaymentGatewayConfigView[];
   health24h: GatewayHealth24h[];
+  recentErrors: GatewayErrorLogEntry[];
+  unresolvedErrorCount: number;
+  lastSuccessTransaction: { timestamp: string; providerName: string; amount: number } | null;
+  lastWebhookReceived: { timestamp: string; providerName: string; eventName: string } | null;
   recentAudit: AuditRecord[];
 }
 
 export interface PaymentGatewayUpdatePayload {
   displayName?: string;
   isTestMode?: boolean;
+  credentialMode?: 'test' | 'live';
   isActive?: boolean;
   isFallback?: boolean;
+  currency?: GatewayCurrency;
+  autoGenerateReceipt?: boolean;
   credentials?: Record<string, string>;
   webhookSecret?: string;
+  environments?: Partial<{
+    test: { credentials?: Record<string, string>; webhookSecret?: string };
+    live: { credentials?: Record<string, string>; webhookSecret?: string };
+  }>;
   convenienceFeeBearer?: ConvenienceFeeBearer;
   convenienceFeeType?: ConvenienceFeeType;
   convenienceFeePercent?: number;
@@ -841,4 +949,39 @@ export interface CustomUpiCreatePayload {
   convenienceFeeFlat?: number;
   setAsActive?: boolean;
   setAsFallback?: boolean;
+}
+
+/* -------------------- ADMISSION ENTRY (office walk-ins) -------------------- */
+
+export type OnlinePaymentMode = 'UPI (GPay/PhonePe/Paytm)' | 'Bank Transfer (NEFT/IMPS)' | 'Card' | 'Payment Gateway Link';
+export type OnlinePaymentStatus = 'Verified & Paid' | 'Pending Verification' | 'Generate Payment Link';
+
+export interface AdmissionEntryPayload {
+  fromEnquiryId?: string;
+  sessionYear: string;
+  schemaVersion: number;
+  customFields: Record<string, string>;
+  student: Record<string, string>;
+  parent: Record<string, string>;
+  address: Record<string, string>;
+  previousSchool: Record<string, string>;
+  notes?: string;
+  documentsVerified: string[];
+  documents: Array<{ key: string; fileName: string; dataUrl: string }>;
+  payment: {
+    method: 'Cash' | 'Online';
+    discount: number;
+    feeOverride?: number | null;
+    adjustmentReason?: string;
+    amountReceived?: number | '';
+    receiptNumber?: string;
+    collectedAt?: string;
+    cashConfirmed?: boolean;
+    mode?: OnlinePaymentMode;
+    onlineStatus?: OnlinePaymentStatus;
+    transactionRef?: string;
+    paymentDate?: string;
+    proofDataUrl?: string;
+    proofFileName?: string;
+  };
 }

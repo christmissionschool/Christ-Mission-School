@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { str, digits, isEmail, safeUrl, decodeDataUrl, sniffFile } = require('./security');
+const { str, digits, isEmail, isSafeKey, safeUrl, decodeDataUrl, sniffFile } = require('./security');
 
 const ADMISSION_STATUSES = [
   'New Enquiry',
@@ -22,9 +22,25 @@ const ADMISSION_STATUSES = [
 ];
 /** Statuses that occupy a seat. */
 const SEAT_STATUSES = ['Approved', 'Confirmed / Enrolled'];
+
+/**
+ * Case-insensitive check for confirmed/approved enrollment statuses
+ * (handles "CONFIRMED", "APPROVED", "Confirmed / Enrolled", etc.).
+ */
+function isConfirmedOrApprovedStatus(status) {
+  const normalized = String(status || '').trim().toUpperCase();
+  if (!normalized) return false;
+  return (
+    normalized === 'CONFIRMED' ||
+    normalized === 'APPROVED' ||
+    normalized === 'CONFIRMED / ENROLLED' ||
+    normalized.startsWith('CONFIRMED') ||
+    normalized.startsWith('APPROVED')
+  );
+}
 /** Statuses that need the "approve" permission to set. */
 const DECISION_STATUSES = ['Approved', 'Confirmed / Enrolled', 'Rejected', 'Waitlisted'];
-const PAYMENT_STATUSES = ['Paid', 'Pending', 'Failed', 'Free / Waived', 'Verification Pending'];
+const PAYMENT_STATUSES = ['Paid', 'Partially Paid', 'Pending', 'Failed', 'Free / Waived', 'Verification Pending'];
 const DOC_STATUSES = ['Pending', 'Verified', 'Rejected'];
 
 const DOC_MAX_BYTES = 5 * 1024 * 1024;
@@ -137,10 +153,13 @@ function seatSummary(list, formCfg) {
     });
 }
 
-/** Would moving `item` into `nextStatus` exceed the class seat limit? */
-function seatCheck(list, formCfg, item, nextStatus) {
-  if (!SEAT_STATUSES.includes(nextStatus) || SEAT_STATUSES.includes(item.status)) return { ok: true };
-  const cls = item.student && item.student.classApplying;
+/** Would moving `item` into `nextStatus` (or switching class while seated) exceed the class seat limit? */
+function seatCheck(list, formCfg, item, nextStatus, overrideClass) {
+  const targetStatus = nextStatus || item.status;
+  const prevClass = item.student && item.student.classApplying;
+  const cls = overrideClass || prevClass;
+  const alreadySeatedInSameClass = SEAT_STATUSES.includes(item.status) && cls === prevClass;
+  if (!SEAT_STATUSES.includes(targetStatus) || alreadySeatedInSameClass) return { ok: true };
   const limit = seatLimitFor(formCfg, cls);
   if (!limit) return { ok: true };
   const filled = list.filter(
@@ -187,9 +206,9 @@ function cleanAdminPatch(patch) {
         time,
         location: str(iv.location, 160),
         interviewer: str(iv.interviewer, 120),
-        mode: iv.mode === 'Online' ? 'Online' : 'In person',
+        mode: iv.mode === 'Online' ? 'Online' : 'In-person',
         meetingLink: safeUrl(iv.meetingLink),
-        type: iv.type === 'Entrance Test' ? 'Entrance Test' : 'Interview',
+        type: ['Interview', 'Interaction', 'Entrance Test'].includes(iv.type) ? iv.type : 'Interview',
       };
     }
   }
@@ -248,13 +267,13 @@ function cleanPublicSubmission(raw) {
   const email = str(fa.email || pa.email, 120);
   if (email && !isEmail(email)) return { error: 'Please enter a valid email address.' };
 
-  const custom = {};
+  const custom = Object.create(null);
   if (r.customFields && typeof r.customFields === 'object') {
     Object.keys(r.customFields)
       .slice(0, 40)
       .forEach((k) => {
         const key = str(k, 60).replace(/[^\w.-]/g, '_');
-        if (key) custom[key] = str(r.customFields[k], 500);
+        if (key && isSafeKey(key)) custom[key] = str(r.customFields[k], 500);
       });
   }
   return {
@@ -299,7 +318,8 @@ function cleanPublicSubmission(raw) {
       },
       sessionYear: str(r.sessionYear, 20),
       schemaVersion: Number(r.schemaVersion) || 1,
-      waitlistWindow: r.status === 'Under Review',
+      // Never trust client-supplied status for waitlistWindow; server derives it from active session config
+      waitlistWindow: false,
     },
   };
 }
@@ -341,6 +361,7 @@ function publicDocumentView(doc) {
 module.exports = {
   ADMISSION_STATUSES,
   SEAT_STATUSES,
+  isConfirmedOrApprovedStatus,
   DECISION_STATUSES,
   PAYMENT_STATUSES,
   DOC_STATUSES,

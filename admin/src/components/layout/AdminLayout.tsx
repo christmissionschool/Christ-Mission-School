@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BellRing,
+  Briefcase,
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -9,6 +11,10 @@ import {
   ExternalLink,
   FileSliders,
   GraduationCap,
+  IndianRupee,
+  UserCheck,
+  UserCircle2,
+  UserPlus,
   Image as ImageIcon,
   LayoutDashboard,
   LogOut,
@@ -18,6 +24,7 @@ import {
   Phone,
   ScrollText,
   Search,
+  Settings,
   Share2,
   ShieldCheck,
   Users,
@@ -26,8 +33,9 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { admissionsApi } from '../../services/api';
-import type { AdminRole, Admission } from '../../types';
+import type { AdminRole, Admission, PermissionKey } from '../../types';
 import { isCallbackDue, isCallbackOverdue } from '../admissions/SmartDeskPanel';
+import { UserAvatar } from '../ui/UserAvatar';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
 interface NavItem {
@@ -36,60 +44,229 @@ interface NavItem {
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: AdminRole[];
+  permission?: PermissionKey;
   end?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard Overview', shortLabel: 'Overview', icon: LayoutDashboard, roles: ['super_admin'], end: true },
-  { to: '/admissions', label: 'Admission Monitoring', shortLabel: 'Admissions', icon: GraduationCap, roles: ['super_admin', 'admission_admin'], end: true },
+  { to: '/admissions', label: 'Admission Monitoring', shortLabel: 'Admissions', icon: GraduationCap, roles: ['super_admin', 'admission_admin'], permission: 'admissions.view', end: true },
+  { to: '/confirmed-students', label: 'Confirmed Enrollments', shortLabel: 'Confirmed', icon: UserCheck, roles: ['super_admin', 'admission_admin'], permission: 'admissions.view' },
+  { to: '/admissions/entry', label: 'Admission Entry', shortLabel: 'New Entry', icon: UserPlus, roles: ['super_admin', 'admission_admin'], permission: 'admissions.edit' },
   { to: '/admissions/form-editor', label: 'Admission Form Editor', shortLabel: 'Form Editor', icon: FileSliders, roles: ['super_admin'] },
+  { to: '/careers', label: 'Job Applications', shortLabel: 'Careers', icon: Briefcase, roles: ['super_admin'] },
+  { to: '/payments', label: 'Payments & Donations', shortLabel: 'Payments', icon: IndianRupee, roles: ['super_admin'] },
   { to: '/payment-gateway', label: 'Payment Gateways', shortLabel: 'Gateways', icon: CreditCard, roles: ['super_admin'] },
   { to: '/web-control', label: 'Web Control', shortLabel: 'Page Builder', icon: Paintbrush, roles: ['super_admin'] },
   { to: '/media', label: 'Media Manager', shortLabel: 'Media', icon: ImageIcon, roles: ['super_admin'] },
-  { to: '/news', label: 'News & Announcements', shortLabel: 'News', icon: Newspaper, roles: ['super_admin'] },
+  { to: '/news', label: 'News & Announcements', shortLabel: 'News', icon: Newspaper, roles: ['super_admin', 'admission_admin'], permission: 'content.edit' },
+  { to: '/life-at-cms', label: 'Life at CMS', shortLabel: 'Life at CMS', icon: Camera, roles: ['super_admin', 'admission_admin'], permission: 'content.edit' },
   { to: '/social-links', label: 'Social Media & Integrations', shortLabel: 'Social Links', icon: Share2, roles: ['super_admin'] },
   { to: '/users', label: 'Staff & Admin Accounts', shortLabel: 'Staff Roles', icon: Users, roles: ['super_admin'] },
   { to: '/audit-log', label: 'Audit Logs', shortLabel: 'Audit Log', icon: ScrollText, roles: ['super_admin'] },
+  { to: '/settings', label: 'Site Settings', shortLabel: 'Settings', icon: Settings, roles: ['super_admin'] },
 ];
 
 const ROUTE_TITLES: Record<string, { title: string; crumb: string }> = {
   '/': { title: 'Dashboard Overview', crumb: 'Overview' },
   '/admissions': { title: 'Admission Monitoring', crumb: 'Admissions' },
+  '/confirmed-students': { title: 'Confirmed Enrollments', crumb: 'Confirmed Enrollments' },
+  '/admissions/entry': { title: 'Admission Entry', crumb: 'Admissions / Admission Entry' },
   '/admissions/form-editor': { title: 'Admission Form Editor & Session Settings', crumb: 'Admissions / Form Editor' },
+  '/careers': { title: 'Job Applications & Careers', crumb: 'Careers' },
+  '/payments': { title: 'Payments & Donations Ledger', crumb: 'Payments' },
   '/payment-gateway': { title: 'Payment Gateway Integrations', crumb: 'Payment Gateways' },
   '/web-control': { title: 'Web Control — Visual Page Builder', crumb: 'Web Control' },
   '/media': { title: 'Media Manager', crumb: 'Media Library' },
   '/news': { title: 'News & Announcements', crumb: 'News & Events' },
+  '/life-at-cms': { title: 'Life at CMS Gallery', crumb: 'Life at CMS' },
   '/social-links': { title: 'Social Media & Integrations', crumb: 'Social & Channels' },
   '/users': { title: 'Staff & Admin Account Management', crumb: 'Staff Accounts' },
   '/audit-log': { title: 'Security & Activity Audit Log', crumb: 'Audit Logs' },
+  '/settings': { title: 'Site Settings & Maintenance', crumb: 'Site Settings' },
+  '/profile': { title: 'My Profile & Password', crumb: 'My Profile' },
 };
 
+interface AdminSidebarProps {
+  mobile?: boolean;
+  collapsed: boolean;
+  isSuperAdmin: boolean;
+  roleLabel: string;
+  visibleNavItems: NavItem[];
+  isAdmissionsReportRoute: boolean;
+  onToggleCollapse: () => void;
+  onCloseMobile: () => void;
+}
+
+function AdminSidebar({
+  mobile = false,
+  collapsed,
+  isSuperAdmin,
+  roleLabel,
+  visibleNavItems,
+  isAdmissionsReportRoute,
+  onToggleCollapse,
+  onCloseMobile,
+}: AdminSidebarProps) {
+  return (
+    <div className="flex h-full flex-col bg-[#1E3A5F] text-white select-none">
+      {/* Brand header */}
+      <div className="flex h-16 items-center justify-between px-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-1 shadow-sm ring-2 ring-[#D4AF37]/40">
+            <img
+              src="/assets/cms-logo.png"
+              alt="Christ Mission School crest"
+              className="h-full w-full object-contain"
+            />
+          </div>
+          {(!collapsed || mobile) && (
+            <div className="min-w-0">
+              <p className="font-display text-base font-bold leading-tight tracking-wide text-white truncate">
+                CHRIST MISSION
+              </p>
+              <p className="text-[11px] font-medium text-[#D4AF37] tracking-wider uppercase truncate">
+                Admin Console
+              </p>
+            </div>
+          )}
+        </div>
+        {mobile ? (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+            aria-label="Close navigation"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="hidden lg:flex h-7 w-7 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+        )}
+      </div>
+
+      {/* Navigation Links */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Admin navigation">
+        {(!collapsed || mobile) && (
+          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-white/45">
+            {isSuperAdmin ? 'Management Modules' : 'Admissions Workspace'}
+          </p>
+        )}
+        {visibleNavItems.map((item) => {
+          const Icon = item.icon;
+          const forceActive = item.to === '/admissions' && isAdmissionsReportRoute;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              title={collapsed && !mobile ? item.label : undefined}
+              className={({ isActive }) => {
+                const active = isActive || forceActive;
+                return `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+                  active
+                    ? 'bg-white/14 text-white shadow-xs'
+                    : 'text-white/75 hover:bg-white/8 hover:text-white'
+                }`;
+              }}
+            >
+              {({ isActive }) => {
+                const active = isActive || forceActive;
+                return (
+                  <>
+                    {active && (
+                      <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#D4AF37]" />
+                    )}
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-[#D4AF37]' : 'text-white/70 group-hover:text-white'
+                      }`}
+                    />
+                    {(!collapsed || mobile) && <span className="truncate">{item.label}</span>}
+                  </>
+                );
+              }}
+            </NavLink>
+          );
+        })}
+      </nav>
+
+      {/* Footer campus & role badge */}
+      <div className="border-t border-white/10 p-3 shrink-0">
+        {!collapsed || mobile ? (
+          <div className="rounded-xl bg-white/8 p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#D4AF37]">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span>{isSuperAdmin ? 'Super Admin Access' : 'Admissions Officer'}</span>
+            </div>
+            <p className="mt-1 text-[11px] text-white/65 leading-relaxed">
+              {isSuperAdmin
+                ? 'Full Institutional Control · Purnea CMS'
+                : 'Scoped to Admissions & Enquiries Only'}
+            </p>
+          </div>
+        ) : (
+          <div className="flex justify-center py-1" title={roleLabel}>
+            <ShieldCheck className="h-5 w-5 text-[#D4AF37]" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function AdminLayout() {
-  const { user, isSuperAdmin, logout } = useAuth();
+  const { user, isSuperAdmin, can, logout } = useAuth();
   const { notify } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const visibleNavItems = NAV_ITEMS.filter((item) =>
-    user?.role ? item.roles.includes(user.role) : false
-  );
-  const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admission Admin';
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!user?.role || !item.roles.includes(user.role)) return false;
+    if (item.permission && !can(item.permission)) return false;
+    return true;
+  });
+  const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [dueCount, setDueCount] = useState(0);
   const [dueFollowUps, setDueFollowUps] = useState<Admission[]>([]);
   const profileRef = useRef<HTMLDivElement | null>(null);
   const alertsRef = useRef<HTMLDivElement | null>(null);
 
+  const isAdmissionsReportRoute =
+    location.pathname.startsWith('/admissions/') &&
+    location.pathname !== '/admissions/entry' &&
+    location.pathname !== '/admissions/form-editor';
+
   const meta = location.pathname.startsWith('/payment-gateway/')
     ? { title: 'Configure Payment Gateway', crumb: 'Payment Gateways / Configure Gateway' }
-    : ROUTE_TITLES[location.pathname] || ROUTE_TITLES['/'];
+    : location.pathname.startsWith('/confirmed-students/')
+      ? { title: 'Student Admission Profile', crumb: 'Confirmed Enrollments / Full Profile' }
+      : isAdmissionsReportRoute
+        ? { title: 'Student Admission Report', crumb: 'Admissions / Student Report' }
+        : ROUTE_TITLES[location.pathname] || ROUTE_TITLES['/'];
 
-  const refreshDueFollowUps = useCallback(() => {
+  // Lightweight badge count fetch (never downloads the entire admissions dataset on every route click)
+  const refreshDueCount = useCallback(() => {
+    if (!can('admissions.view')) return;
+    admissionsApi.dueCount().then(setDueCount).catch(() => {});
+  }, [can]);
+
+  const loadDueFollowUpList = useCallback(() => {
+    if (!can('admissions.view')) return;
     admissionsApi
       .list()
       .then((list) => {
@@ -97,18 +274,20 @@ export function AdminLayout() {
           .filter(isCallbackDue)
           .sort((a, b) => (a.followUpAt || '').localeCompare(b.followUpAt || ''));
         setDueFollowUps(due);
+        setDueCount(due.length);
       })
-      .catch(() => {
-        // non-blocking
-      });
-  }, []);
+      .catch(() => {});
+  }, [can]);
 
   useEffect(() => {
-    refreshDueFollowUps();
-    const handler = () => refreshDueFollowUps();
+    refreshDueCount();
+    const handler = () => {
+      refreshDueCount();
+      if (alertsOpen) loadDueFollowUpList();
+    };
     window.addEventListener('cms:admissions-updated', handler);
     return () => window.removeEventListener('cms:admissions-updated', handler);
-  }, [refreshDueFollowUps, location.pathname]);
+  }, [refreshDueCount, alertsOpen, loadDueFollowUpList]);
 
   // Keyboard shortcut Ctrl+K / Cmd+K for global search
   useEffect(() => {
@@ -149,115 +328,6 @@ export function AdminLayout() {
 
   const isFullBleed = location.pathname === '/web-control';
 
-  const SidebarBody = ({ mobile = false }: { mobile?: boolean }) => (
-    <div className="flex h-full flex-col bg-[#1E3A5F] text-white select-none">
-      {/* Brand header */}
-      <div className="flex h-16 items-center justify-between px-4 border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-1 shadow-sm ring-2 ring-[#D4AF37]/40">
-            <img
-              src="/assets/cms-logo.png"
-              alt="Christ Mission School crest"
-              className="h-full w-full object-contain"
-            />
-          </div>
-          {(!collapsed || mobile) && (
-            <div className="min-w-0">
-              <p className="font-display text-base font-bold leading-tight tracking-wide text-white truncate">
-                CHRIST MISSION
-              </p>
-              <p className="text-[11px] font-medium text-[#D4AF37] tracking-wider uppercase truncate">
-                Admin Console
-              </p>
-            </div>
-          )}
-        </div>
-        {mobile ? (
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
-            aria-label="Close navigation"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            className="hidden lg:flex h-7 w-7 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition"
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          </button>
-        )}
-      </div>
-
-      {/* Navigation Links */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Admin navigation">
-        {(!collapsed || mobile) && (
-          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-white/45">
-            {isSuperAdmin ? 'Management Modules' : 'Admissions Workspace'}
-          </p>
-        )}
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              title={collapsed && !mobile ? item.label : undefined}
-              className={({ isActive }) =>
-                `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-white/14 text-white shadow-xs'
-                    : 'text-white/75 hover:bg-white/8 hover:text-white'
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#D4AF37]" />
-                  )}
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive ? 'text-[#D4AF37]' : 'text-white/70 group-hover:text-white'
-                    }`}
-                  />
-                  {(!collapsed || mobile) && <span className="truncate">{item.label}</span>}
-                </>
-              )}
-            </NavLink>
-          );
-        })}
-      </nav>
-
-      {/* Footer campus & role badge */}
-      <div className="border-t border-white/10 p-3 shrink-0">
-        {!collapsed || mobile ? (
-          <div className="rounded-xl bg-white/8 p-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#D4AF37]">
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>{isSuperAdmin ? 'Super Admin Access' : 'Admissions Officer'}</span>
-            </div>
-            <p className="mt-1 text-[11px] text-white/65 leading-relaxed">
-              {isSuperAdmin
-                ? 'Full Institutional Control · Purnea CMS'
-                : 'Scoped to Admissions & Enquiries Only'}
-            </p>
-          </div>
-        ) : (
-          <div className="flex justify-center py-1" title={roleLabel}>
-            <ShieldCheck className="h-5 w-5 text-[#D4AF37]" />
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#F8FAFC]">
       {/* Desktop collapsible sidebar */}
@@ -266,7 +336,15 @@ export function AdminLayout() {
           collapsed ? 'w-[76px]' : 'w-64'
         }`}
       >
-        <SidebarBody />
+        <AdminSidebar
+          collapsed={collapsed}
+          isSuperAdmin={isSuperAdmin}
+          roleLabel={roleLabel}
+          visibleNavItems={visibleNavItems}
+          isAdmissionsReportRoute={isAdmissionsReportRoute}
+          onToggleCollapse={() => setCollapsed((c) => !c)}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+        />
       </aside>
 
       {/* Mobile / Tablet drawer */}
@@ -277,7 +355,16 @@ export function AdminLayout() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative z-10 w-68 max-w-[82vw] h-full shadow-2xl">
-            <SidebarBody mobile />
+            <AdminSidebar
+              mobile
+              collapsed={collapsed}
+              isSuperAdmin={isSuperAdmin}
+              roleLabel={roleLabel}
+              visibleNavItems={visibleNavItems}
+              isAdmissionsReportRoute={isAdmissionsReportRoute}
+              onToggleCollapse={() => setCollapsed((c) => !c)}
+              onCloseMobile={() => setMobileMenuOpen(false)}
+            />
           </aside>
         </div>
       )}
@@ -328,24 +415,28 @@ export function AdminLayout() {
             <div className="relative" ref={alertsRef}>
               <button
                 type="button"
-                onClick={() => setAlertsOpen((o) => !o)}
+                onClick={() => {
+                  const next = !alertsOpen;
+                  setAlertsOpen(next);
+                  if (next) loadDueFollowUpList();
+                }}
                 className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-                  dueFollowUps.length > 0
+                  dueCount > 0
                     ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
                 title={
-                  dueFollowUps.length > 0
-                    ? `${dueFollowUps.length} parent follow-up callback${dueFollowUps.length === 1 ? '' : 's'} due today or overdue`
+                  dueCount > 0
+                    ? `${dueCount} parent follow-up callback${dueCount === 1 ? '' : 's'} due today or overdue`
                     : 'No follow-up callbacks due right now'
                 }
                 aria-label="Follow-up reminders"
                 aria-expanded={alertsOpen}
               >
                 <BellRing className="h-4 w-4" />
-                {dueFollowUps.length > 0 && (
+                {dueCount > 0 && (
                   <span className="absolute -right-1 -top-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white shadow-xs">
-                    {dueFollowUps.length}
+                    {dueCount}
                   </span>
                 )}
               </button>
@@ -459,9 +550,11 @@ export function AdminLayout() {
                 className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white py-1.5 pl-2 pr-2.5 hover:bg-slate-50 transition"
                 aria-expanded={profileOpen}
               >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1E3A5F] text-xs font-bold text-[#D4AF37]">
-                  {(user?.displayName || 'A').slice(0, 1).toUpperCase()}
-                </div>
+                <UserAvatar
+                  name={user?.fullName || user?.displayName || 'Administrator'}
+                  avatarUrl={user?.avatarUrl}
+                  size={30}
+                />
                 <div className="hidden md:block text-left leading-tight">
                   <p className="text-xs font-semibold text-slate-800">{user?.fullName || user?.displayName || 'Administrator'}</p>
                   <p className="text-[10px] font-semibold text-[#1E3A5F]">{roleLabel}</p>
@@ -486,11 +579,22 @@ export function AdminLayout() {
                       {roleLabel}
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      navigate('/profile');
+                    }}
+                    className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <UserCircle2 className="h-3.5 w-3.5 text-slate-400" />
+                    My Profile &amp; Password
+                  </button>
                   <a
                     href="/index.html"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
                     Open Public Website
@@ -511,6 +615,7 @@ export function AdminLayout() {
 
         {/* Main scrollable viewport */}
         <main
+          id="admin-main-scroll"
           className={`flex-1 overflow-y-auto ${
             isFullBleed ? 'p-0 overflow-hidden flex flex-col' : 'p-4 sm:p-6'
           }`}

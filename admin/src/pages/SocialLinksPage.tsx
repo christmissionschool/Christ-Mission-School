@@ -456,16 +456,12 @@ export function SocialLinksPage() {
                   onChange={(e) => updatePlatform('instagram', { embedEnabled: e.target.checked })}
                   className="h-4 w-4 rounded accent-[#1E3A5F]"
                 />
-                Enable optional Instagram Live Feed embed widget
+                Show Instagram profile badge / link card on website
               </label>
               {p.instagram.embedEnabled && (
-                <textarea
-                  rows={2}
-                  value={p.instagram.embedCode}
-                  onChange={(e) => updatePlatform('instagram', { embedCode: e.target.value })}
-                  placeholder="Paste Instagram embed snippet or Elfsight/Behold widget code…"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-[11px] focus:border-[#1E3A5F] focus:outline-none"
-                />
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                  For security, raw third-party HTML/script embeds are disabled. Your verified Instagram profile URL above is used directly.
+                </p>
               )}
             </div>
 

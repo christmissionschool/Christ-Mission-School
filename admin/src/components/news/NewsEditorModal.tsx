@@ -12,6 +12,7 @@ import {
 import { contentApi } from '../../services/api';
 import type { MediaAsset, NewsCategory, NewsPost, NewsStatus } from '../../types';
 import { RichTextEditor } from './RichTextEditor';
+import { safeVideoEmbedUrl, safeUrl } from '../../lib/sanitize';
 
 const CATEGORIES: NewsCategory[] = ['Academic', 'Sports', 'Circular', 'Holiday', 'Event'];
 
@@ -321,11 +322,17 @@ export function NewsEditorModal({
                     onPickMedia={(insertHtml) =>
                       setPickerCallback(() => (asset: MediaAsset) => {
                         if (asset.type === 'video') {
-                          insertHtml(
-                            `<div style="margin:12px 0;aspect-ratio:16/9;"><iframe src="${asset.embedUrl || asset.url}" style="width:100%;height:100%;border-radius:10px;border:0;" allowfullscreen></iframe></div><p></p>`
-                          );
+                          const cleanEmbed = safeVideoEmbedUrl(asset.embedUrl || asset.url);
+                          if (cleanEmbed) {
+                            insertHtml(
+                              `<iframe src="${escapeAttr(cleanEmbed)}" title="${escapeAttr(asset.title || 'School video')}" allowfullscreen></iframe><p></p>`
+                            );
+                          }
                         } else {
-                          insertHtml(`<img src="${escapeAttr(asset.url)}" alt="${escapeAttr(asset.altText || '')}" /><p></p>`);
+                          const cleanSrc = safeUrl(asset.url);
+                          if (cleanSrc) {
+                            insertHtml(`<img src="${escapeAttr(cleanSrc)}" alt="${escapeAttr(asset.altText || '')}" /><p></p>`);
+                          }
                         }
                       })
                     }

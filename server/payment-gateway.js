@@ -4,11 +4,11 @@
  *
  * Architecture:
  *  - Persists PaymentGatewayConfig records in data/payment-gateways.json
- *  - Encrypts all sensitive credentials & webhook secrets with AES-256-GCM at rest
+ *  - Maintains separate AES-256-GCM encrypted credential & webhook secret vaults for Test and Live modes
  *  - Uses a short-term in-memory cache (30s TTL) invalidated immediately on any update
- *  - Never exposes raw decrypted secrets in admin GET views or audit logs
+ *  - Never exposes raw decrypted secrets in admin GET views, error logs, or audit logs
  *  - Routes transactions via Dynamic Adapter Factory with optional automatic Fallback Gateway
- *  - Tracks 24-hour per-gateway transaction health metrics in data/gateway-transactions.json
+ *  - Tracks 24-hour per-gateway health, last transaction, last webhook, event checklist, and error logs
  */
 
 const fs = require('fs');
@@ -20,6 +20,8 @@ const CONFIG_FILE = 'payment-gateways.json';
 const HEALTH_FILE = 'gateway-transactions.json';
 const LOCAL_KEY_FILE = '.payment-master-key';
 const CACHE_TTL_MS = 30 * 1000;
+
+const SUPPORTED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
 
 /* ============================================================================
  * BUILT-IN GATEWAY CATALOG & FIELD DEFINITIONS
@@ -35,13 +37,21 @@ const GATEWAY_CATALOG = {
     accentColor: '#3395FF',
     supportsAutoApi: true,
     apiHost: 'api.razorpay.com',
+    webhookSignatureHeader: 'x-razorpay-signature',
+    webhookEvents: [
+      { key: 'payment.captured', label: 'Payment Captured', required: true },
+      { key: 'payment.failed', label: 'Payment Failed', required: true },
+      { key: 'order.paid', label: 'Order Paid', required: false },
+      { key: 'refund.processed', label: 'Refund Processed', required: false },
+    ],
     webhookInstructions:
-      'In Razorpay Dashboard → Account & Settings → Webhooks → Add New Webhook. Paste the URL above, enter your Webhook Secret, and subscribe to payment.captured & payment.failed.',
+      'In Razorpay Dashboard → Account & Settings → Webhooks → Add New Webhook. Paste the URL above, enter your Webhook Secret, and subscribe to payment.captured, payment.failed, and order.paid.',
     fields: [
       {
         key: 'apiKey',
         label: 'Key ID',
         placeholder: 'rzp_test_xxxxxxxxxxxxxx',
+        livePlaceholder: 'rzp_live_xxxxxxxxxxxxxx',
         secret: false,
         required: true,
         hint: 'Starts with rzp_test_ in Sandbox Mode or rzp_live_ in Live Mode.',
@@ -66,6 +76,12 @@ const GATEWAY_CATALOG = {
     supportsAutoApi: true,
     apiHost: 'sandbox.cashfree.com',
     liveApiHost: 'api.cashfree.com',
+    webhookSignatureHeader: 'x-webhook-signature',
+    webhookEvents: [
+      { key: 'PAYMENT_SUCCESS_WEBHOOK', label: 'Payment Success', required: true },
+      { key: 'PAYMENT_FAILED_WEBHOOK', label: 'Payment Failed', required: true },
+      { key: 'REFUND_STATUS_WEBHOOK', label: 'Refund Status', required: false },
+    ],
     webhookInstructions:
       'In Cashfree Merchant Dashboard → Developers → Webhooks → Add Webhook Endpoint. Paste the URL above and copy the webhook signing secret here.',
     fields: [
@@ -73,6 +89,7 @@ const GATEWAY_CATALOG = {
         key: 'apiKey',
         label: 'App ID / Client ID',
         placeholder: 'TEST10000000000000000000',
+        livePlaceholder: 'PROD10000000000000000000',
         secret: false,
         required: true,
         hint: 'Found in Cashfree Developers → API Keys.',
@@ -81,6 +98,7 @@ const GATEWAY_CATALOG = {
         key: 'apiSecret',
         label: 'Client Secret Key',
         placeholder: 'cfsk_ma_test_xxxxxxxxxxxxxxxx',
+        livePlaceholder: 'cfsk_ma_prod_xxxxxxxxxxxxxxxx',
         secret: true,
         required: true,
         hint: 'Never shared with browsers — AES-256 encrypted on the server.',
@@ -97,13 +115,20 @@ const GATEWAY_CATALOG = {
     supportsAutoApi: true,
     apiHost: 'api-preprod.phonepe.com',
     liveApiHost: 'api.phonepe.com',
+    webhookSignatureHeader: 'x-verify',
+    webhookEvents: [
+      { key: 'PAYMENT_SUCCESS', label: 'Payment Success', required: true },
+      { key: 'PAYMENT_ERROR', label: 'Payment Error / Failed', required: true },
+      { key: 'PAYMENT_DECLINED', label: 'Payment Declined', required: false },
+    ],
     webhookInstructions:
-      'In PhonePe Business Dashboard → Developer Settings → Webhook Configuration. Add this callback URL and enter the verification secret below.',
+      'In PhonePe Business Dashboard → Developer Settings → Webhook Configuration. Add this callback URL and enter the Salt Key / Webhook Secret below.',
     fields: [
       {
         key: 'apiKey',
         label: 'Merchant ID',
-        placeholder: 'PGTESTPAYUAT / CMSPURNEAONLINE',
+        placeholder: 'PGTESTPAYUAT',
+        livePlaceholder: 'CMSPURNEAONLINE',
         secret: false,
         required: true,
         hint: 'Merchant ID issued by PhonePe PG onboarding.',
@@ -114,7 +139,7 @@ const GATEWAY_CATALOG = {
         placeholder: 'Enter PhonePe Salt Key',
         secret: true,
         required: true,
-        hint: 'Used to compute X-VERIFY SHA-256 request signatures.',
+        hint: 'Used to compute X-VERIFY SHA-256 request & callback signatures.',
       },
       {
         key: 'saltIndex',
@@ -136,6 +161,12 @@ const GATEWAY_CATALOG = {
     supportsAutoApi: true,
     apiHost: 'test.payu.in',
     liveApiHost: 'secure.payu.in',
+    webhookSignatureHeader: 'x-payu-signature',
+    webhookEvents: [
+      { key: 'payment_success', label: 'Payment Successful', required: true },
+      { key: 'payment_failed', label: 'Payment Failed', required: true },
+      { key: 'refund_success', label: 'Refund Successful', required: false },
+    ],
     webhookInstructions:
       'In PayU Merchant Dashboard → Settings → Webhooks → Payment Successful / Failed. Paste the callback URL above and configure the Webhook Secret.',
     fields: [
@@ -166,6 +197,13 @@ const GATEWAY_CATALOG = {
     accentColor: '#635BFF',
     supportsAutoApi: true,
     apiHost: 'api.stripe.com',
+    webhookSignatureHeader: 'stripe-signature',
+    webhookEvents: [
+      { key: 'checkout.session.completed', label: 'Checkout Session Completed', required: true },
+      { key: 'payment_intent.succeeded', label: 'Payment Intent Succeeded', required: true },
+      { key: 'payment_intent.payment_failed', label: 'Payment Intent Failed', required: true },
+      { key: 'charge.refunded', label: 'Charge Refunded', required: false },
+    ],
     webhookInstructions:
       'In Stripe Dashboard → Developers → Webhooks → Add endpoint. Paste the URL above, select checkout.session.completed & payment_intent.succeeded, then copy the whsec_ signing secret here.',
     fields: [
@@ -173,17 +211,19 @@ const GATEWAY_CATALOG = {
         key: 'publishableKey',
         label: 'Publishable Key',
         placeholder: 'pk_test_xxxxxxxxxxxxxx',
+        livePlaceholder: 'pk_live_xxxxxxxxxxxxxx',
         secret: false,
         required: true,
-        hint: 'Public key starting with pk_test_ or pk_live_.',
+        hint: 'Public key starting with pk_test_ in Sandbox or pk_live_ in Live Mode.',
       },
       {
         key: 'apiSecret',
         label: 'Secret Key',
         placeholder: 'sk_test_xxxxxxxxxxxxxx',
+        livePlaceholder: 'sk_live_xxxxxxxxxxxxxx',
         secret: true,
         required: true,
-        hint: 'Private API key starting with sk_test_ or sk_live_.',
+        hint: 'Private API key starting with sk_test_ in Sandbox or sk_live_ in Live Mode.',
       },
     ],
   },
@@ -196,6 +236,8 @@ const GATEWAY_CATALOG = {
     accentColor: '#D4AF37',
     supportsAutoApi: false,
     apiHost: '',
+    webhookSignatureHeader: '',
+    webhookEvents: [],
     webhookInstructions:
       'Manual UPI does not require an external webhook. Parents scan the school UPI QR or pay to the UPI ID and submit their 12-digit UTR / Transaction Reference for office verification.',
     fields: [],
@@ -218,7 +260,6 @@ function createCryptoHelper(dataDir) {
     }
     if (cachedKey) return cachedKey;
 
-    // Auto-provision a persistent local 256-bit key in data/ so AES-256-GCM works out of the box
     const keyPath = path.join(dataDir, LOCAL_KEY_FILE);
     let localSecret = '';
     try {
@@ -300,11 +341,70 @@ function createCryptoHelper(dataDir) {
   };
 }
 
+/** QR pictures are shown on the public payment page: allow only https:// links and this site's own uploads. */
+function isSafeImageUrl(url) {
+  return /^https:\/\/[^\s"'<>]+$/i.test(url) || /^\/uploads\/[\w.\-/]+$/.test(url);
+}
+
 function maskSecret(plain) {
   const s = String(plain || '').trim();
   if (!s) return '';
   if (s.length <= 4) return '••••••••';
   return `••••••••${s.slice(-4)}`;
+}
+
+function emptyModeSlot() {
+  return {
+    credentials: '',
+    webhookSecret: '',
+    lastTestAt: null,
+    lastTestOk: null,
+    lastTestMessage: '',
+  };
+}
+
+/**
+ * Ensures every gateway record has cleanly separated `modeConfigs.test` and `modeConfigs.live`
+ * encrypted vaults, migrating legacy single-slot credentials without losing data.
+ */
+function normalizeGatewayRecord(raw) {
+  const cfg = { ...raw };
+  const activeSlotName = cfg.isTestMode ? 'test' : 'live';
+  const existingModes = cfg.modeConfigs && typeof cfg.modeConfigs === 'object' ? cfg.modeConfigs : null;
+
+  const testSlot = {
+    ...emptyModeSlot(),
+    ...(existingModes && existingModes.test ? existingModes.test : {}),
+  };
+  const liveSlot = {
+    ...emptyModeSlot(),
+    ...(existingModes && existingModes.live ? existingModes.live : {}),
+  };
+
+  // Backwards-compatible migration from legacy top-level credentials/webhookSecret
+  if (!existingModes) {
+    const target = activeSlotName === 'test' ? testSlot : liveSlot;
+    if (cfg.credentials) target.credentials = cfg.credentials;
+    if (cfg.webhookSecret) target.webhookSecret = cfg.webhookSecret;
+    if (cfg.lastTestAt !== undefined) target.lastTestAt = cfg.lastTestAt;
+    if (cfg.lastTestOk !== undefined) target.lastTestOk = cfg.lastTestOk;
+    if (cfg.lastTestMessage !== undefined) target.lastTestMessage = cfg.lastTestMessage;
+  }
+
+  cfg.modeConfigs = { test: testSlot, live: liveSlot };
+  const activeSlot = cfg.modeConfigs[activeSlotName];
+  cfg.credentials = activeSlot.credentials || '';
+  cfg.webhookSecret = activeSlot.webhookSecret || '';
+  cfg.lastTestAt = activeSlot.lastTestAt ?? cfg.lastTestAt ?? null;
+  cfg.lastTestOk = activeSlot.lastTestOk ?? cfg.lastTestOk ?? null;
+  cfg.lastTestMessage = activeSlot.lastTestMessage || cfg.lastTestMessage || '';
+  cfg.currency = SUPPORTED_CURRENCIES.includes(cfg.currency) ? cfg.currency : 'INR';
+  cfg.autoGenerateReceipt = cfg.autoGenerateReceipt !== false;
+  cfg.webhookEventsReceived =
+    cfg.webhookEventsReceived && typeof cfg.webhookEventsReceived === 'object'
+      ? { ...cfg.webhookEventsReceived }
+      : {};
+  return cfg;
 }
 
 /* ============================================================================
@@ -365,7 +465,6 @@ function calculateConvenienceFee(baseAmount, config) {
 
 function getProviderMeta(providerName, config) {
   if (GATEWAY_CATALOG[providerName]) return GATEWAY_CATALOG[providerName];
-  // Custom / Manual UPI provider
   return {
     ...GATEWAY_CATALOG.manual_upi,
     id: config?.id || `gw-${providerName}`,
@@ -374,10 +473,17 @@ function getProviderMeta(providerName, config) {
   };
 }
 
+function safeTimingEqual(x, y) {
+  const a = Buffer.from(String(x || ''));
+  const b = Buffer.from(String(y || ''));
+  return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
   const provider = config.providerName;
   const meta = getProviderMeta(provider, config);
   const isTest = Boolean(config.isTestMode);
+  const currency = SUPPORTED_CURRENCIES.includes(config.currency) ? config.currency : 'INR';
 
   async function testConnection() {
     const checks = [];
@@ -392,31 +498,44 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
           ? `Valid UPI ID (${upiId}) ready for QR & VPA checkout.`
           : 'Enter a valid UPI ID (e.g., cmsmirganj@sbi).',
       });
+      const qrUrl = String(config.customMeta?.qrImageUrl || '').trim();
+      if (qrUrl) {
+        const qrOk = isSafeImageUrl(qrUrl);
+        checks.push({
+          label: 'QR Image URL',
+          ok: qrOk,
+          detail: qrOk
+            ? 'Valid secure QR image URL configured.'
+            : 'QR image must be an https:// link or a /uploads/… file.',
+        });
+      }
       checks.push({
         label: 'UTR Verification Rule',
         ok: true,
-        detail: config.customMeta?.requireUtr !== false
-          ? 'Parents must enter their 12-digit UTR / Transaction ID.'
-          : 'UTR entry is optional on checkout.',
+        detail:
+          config.customMeta?.requireUtr !== false
+            ? 'Parents must enter their 12-digit UTR / Transaction ID.'
+            : 'UTR entry is optional on checkout.',
       });
       checks.push({
-        label: 'Fee Policy',
+        label: 'Fee & Receipt Policy',
         ok: true,
-        detail:
+        detail: `${
           config.convenienceFeeBearer === 'USER'
-            ? `Parent bears fee (${config.convenienceFeeType === 'FLAT' ? `₹${config.convenienceFeeFlat}` : `${config.convenienceFeePercent}%`}).`
-            : 'School bears transaction fee (₹0 added to parent checkout).',
+            ? `Parent bears fee (${config.convenienceFeeType === 'FLAT' ? `${currency} ${config.convenienceFeeFlat}` : `${config.convenienceFeePercent}%`})`
+            : 'School bears transaction fee'
+        } · Auto-Receipt ${config.autoGenerateReceipt !== false ? 'ON' : 'OFF'}.`,
       });
+      const ok = checks.every((c) => c.ok);
       return {
-        ok: checks.every((c) => c.ok),
-        summary: checks.every((c) => c.ok)
+        ok,
+        summary: ok
           ? `${config.displayName} UPI configuration verified and ready.`
           : 'Please fix the highlighted UPI configuration fields.',
         checks,
       };
     }
 
-    // Validate provider-specific credentials
     const keyVal = String(decryptedCreds.apiKey || decryptedCreds.publishableKey || '').trim();
     const secretVal = String(decryptedCreds.apiSecret || '').trim();
 
@@ -434,11 +553,16 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       checks.push({
         label: 'Razorpay Key Secret',
         ok: secretVal.length >= 10,
-        detail: secretVal.length >= 10 ? 'Present & AES-256 encrypted at rest.' : 'Key Secret is missing or too short (min 10 chars).',
+        detail:
+          secretVal.length >= 10
+            ? 'Present & AES-256 encrypted at rest.'
+            : 'Key Secret is missing or too short (min 10 chars).',
       });
     } else if (provider === 'stripe') {
       const pkOk = isTest ? keyVal.startsWith('pk_test_') : keyVal.startsWith('pk_live_');
-      const skOk = isTest ? secretVal.startsWith('sk_test_') : secretVal.startsWith('sk_live_');
+      const skOk = isTest
+        ? secretVal.startsWith('sk_test_') || secretVal.startsWith('rk_test_')
+        : secretVal.startsWith('sk_live_') || secretVal.startsWith('rk_live_');
       checks.push({
         label: 'Stripe Publishable Key',
         ok: pkOk,
@@ -462,7 +586,10 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       checks.push({
         label: 'Cashfree Secret Key',
         ok: secretVal.length >= 10,
-        detail: secretVal.length >= 10 ? 'Secret key present & encrypted.' : 'Client Secret is missing or too short.',
+        detail:
+          secretVal.length >= 10
+            ? 'Secret key present & encrypted.'
+            : 'Client Secret is missing or too short.',
       });
     } else if (provider === 'phonepe') {
       const saltIdx = String(decryptedCreds.saltIndex || '').trim();
@@ -477,7 +604,7 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
         detail:
           secretVal.length >= 8 && /^\d+$/.test(saltIdx)
             ? `Salt Key verified with Salt Index ${saltIdx}.`
-            : 'Provide both a valid Salt Key and numeric Salt Index (e.g. 1).',
+            : 'Provide both a valid Salt Key (min 8 chars) and numeric Salt Index (e.g. 1).',
       });
     } else if (provider === 'payu') {
       checks.push({
@@ -488,7 +615,10 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       checks.push({
         label: 'PayU Merchant Salt',
         ok: secretVal.length >= 8,
-        detail: secretVal.length >= 8 ? 'Merchant Salt present & encrypted.' : 'Merchant Salt is missing or too short.',
+        detail:
+          secretVal.length >= 8
+            ? 'Merchant Salt present & encrypted.'
+            : 'Merchant Salt is missing or too short.',
       });
     }
 
@@ -496,11 +626,10 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       label: 'Webhook Signature Secret',
       ok: true,
       detail: decryptedWebhookSecret
-        ? 'Webhook secret configured (HMAC verification active).'
-        : 'Optional — add a Webhook Secret for automatic server-to-server payment confirmation.',
+        ? 'Webhook signing secret configured (signature verification active).'
+        : 'Not set yet — configure a Webhook Secret to enable automated server-to-server payment confirmation.',
     });
 
-    // Live non-destructive HTTPS connectivity probe to provider API host
     const host = isTest ? meta.apiHost : meta.liveApiHost || meta.apiHost;
     const netCheck = await probeHttpsHost(host);
     checks.push({
@@ -524,19 +653,20 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
     const feeBreakdown = calculateConvenienceFee(txInput.amount, config);
     const orderId = txInput.orderId || `CMS${Date.now()}${Math.floor(Math.random() * 90 + 10)}`;
 
-    // Verify configuration completeness before initiating
     if (provider === 'manual_upi' || config.isCustom) {
       const upiId = String(config.customMeta?.upiId || '').trim();
       if (!upiId) throw new Error('Manual UPI ID is not configured.');
       const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
         config.customMeta?.payeeName || 'Christ Mission School'
-      )}&am=${feeBreakdown.totalAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
+      )}&am=${feeBreakdown.totalAmount.toFixed(2)}&cu=${encodeURIComponent(currency)}&tn=${encodeURIComponent(
         `Admission Fee ${txInput.applicationId || orderId}`
       )}`;
       return {
         providerName: provider,
         displayName: config.displayName,
         mode: isTest ? 'test' : 'live',
+        currency,
+        autoGenerateReceipt: config.autoGenerateReceipt !== false,
         orderId,
         feeBreakdown,
         latencyMs: Date.now() - start,
@@ -555,14 +685,8 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
     const keyVal = String(decryptedCreds.apiKey || decryptedCreds.publishableKey || '').trim();
     const secretVal = String(decryptedCreds.apiSecret || '').trim();
     if (!keyVal || !secretVal) {
-      throw new Error(`${config.displayName} API credentials are incomplete.`);
+      throw new Error(`${config.displayName} API credentials for ${isTest ? 'Test' : 'Live'} mode are incomplete.`);
     }
-
-    // Build provider-specific signed checkout token/order envelope (never leaks apiSecret!)
-    const signature = crypto
-      .createHmac('sha256', secretVal)
-      .update(`${orderId}|${feeBreakdown.totalAmount.toFixed(2)}|INR|${txInput.customerName || ''}`)
-      .digest('hex');
 
     const gatewayUrls = {
       razorpay: 'https://checkout.razorpay.com/v1/checkout.js',
@@ -578,6 +702,8 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       providerName: provider,
       displayName: config.displayName,
       mode: isTest ? 'test' : 'live',
+      currency,
+      autoGenerateReceipt: config.autoGenerateReceipt !== false,
       orderId,
       feeBreakdown,
       latencyMs: Date.now() - start,
@@ -588,69 +714,195 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
         public_key: keyVal,
         amount_paise: Math.round(feeBreakdown.totalAmount * 100),
         amount: feeBreakdown.totalAmount,
-        currency: 'INR',
+        currency,
         mode: isTest ? 'test' : 'live',
-        signature_digest: signature.slice(0, 32),
         customer_name: txInput.customerName || '',
         customer_email: txInput.customerEmail || '',
       },
     };
   }
 
-  function verifyWebhookSignature(rawBody, signatureHeader) {
-    if (!decryptedWebhookSecret) return { ok: true, reason: 'No webhook secret configured' };
+  /**
+   * Provider-accurate webhook signature verification over exact request bytes:
+   * - Razorpay / PayU / generic: hex HMAC-SHA256 of raw body using webhookSecret
+   * - Stripe: "t=<ts>,v1=<hex>" HMAC-SHA256 over "t.rawBody" (5-minute replay tolerance)
+   * - Cashfree: base64 HMAC-SHA256 over "x-webhook-timestamp + rawBody"
+   * - PhonePe: X-VERIFY = "<SHA256(base64Response + saltKey)>###<saltIndex>" (or HMAC-SHA256 fallback)
+   */
+  function verifyWebhookSignature(rawBody, signatureHeader, headers = {}) {
     const sig = String(signatureHeader || '').trim();
-    if (!sig) return { ok: false, reason: 'Missing webhook signature header' };
-    const expected = crypto
-      .createHmac('sha256', decryptedWebhookSecret)
-      .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody || {}))
-      .digest('hex');
-    const a = Buffer.from(sig);
-    const b = Buffer.from(expected);
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-      return { ok: true, reason: 'HMAC-SHA256 verified' };
+    const body = typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody || {});
+    const hmac = (secret, data, enc) => crypto.createHmac('sha256', secret).update(data).digest(enc);
+
+    // PhonePe supports native X-VERIFY using Salt Key + Salt Index even when webhookSecret is blank
+    if (provider === 'phonepe') {
+      const saltKey = String(decryptedCreds.apiSecret || decryptedWebhookSecret || '').trim();
+      const saltIndex = String(decryptedCreds.saltIndex || '1').trim();
+      if (!saltKey && !decryptedWebhookSecret) {
+        return { ok: true, reason: 'No webhook secret configured' };
+      }
+      if (!sig) return { ok: false, reason: 'Missing X-VERIFY webhook signature header' };
+
+      if (sig.includes('###') && saltKey) {
+        let base64Payload = '';
+        try {
+          const parsed = JSON.parse(body);
+          if (parsed && typeof parsed.response === 'string') base64Payload = parsed.response;
+        } catch {
+          base64Payload = '';
+        }
+        const targetData = base64Payload || body;
+        const expected = `${crypto.createHash('sha256').update(`${targetData}${saltKey}`).digest('hex')}###${saltIndex}`;
+        if (safeTimingEqual(sig, expected)) {
+          return { ok: true, reason: 'PhonePe X-VERIFY SHA-256 signature verified' };
+        }
+        return { ok: false, reason: 'Invalid PhonePe X-VERIFY signature' };
+      }
+      if (decryptedWebhookSecret && safeTimingEqual(sig, hmac(decryptedWebhookSecret, body, 'hex'))) {
+        return { ok: true, reason: 'PhonePe HMAC-SHA256 signature verified' };
+      }
+      return { ok: false, reason: 'Invalid PhonePe webhook signature' };
     }
-    return { ok: false, reason: 'Invalid webhook signature' };
+
+    if (!decryptedWebhookSecret) return { ok: true, reason: 'No webhook secret configured' };
+    if (!sig) return { ok: false, reason: 'Missing webhook signature header' };
+
+    if (provider === 'stripe') {
+      const parts = {};
+      const v1List = [];
+      for (const kv of sig.split(',')) {
+        const i = kv.indexOf('=');
+        if (i === -1) continue;
+        const k = kv.slice(0, i).trim();
+        const v = kv.slice(i + 1).trim();
+        if (k === 'v1') v1List.push(v);
+        else parts[k] = v;
+      }
+      const t = Number(parts.t);
+      if (!t || Math.abs(Date.now() / 1000 - t) > 300) {
+        return { ok: false, reason: 'Stale or missing Stripe webhook timestamp (>5 min)' };
+      }
+      const expected = hmac(decryptedWebhookSecret, `${parts.t}.${body}`, 'hex');
+      const matched = v1List.some((candidate) => safeTimingEqual(candidate, expected));
+      return matched
+        ? { ok: true, reason: 'Stripe webhook signature verified' }
+        : { ok: false, reason: 'Invalid Stripe webhook signature' };
+    }
+
+    if (provider === 'cashfree') {
+      const ts = String(headers['x-webhook-timestamp'] || headers['X-Webhook-Timestamp'] || '').trim();
+      if (!ts) return { ok: false, reason: 'Missing x-webhook-timestamp header for Cashfree webhook' };
+      const tsNum = Number(ts);
+      const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+      if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+        return { ok: false, reason: 'Stale or invalid Cashfree x-webhook-timestamp (>5 min)' };
+      }
+      const expected = hmac(decryptedWebhookSecret, `${ts}${body}`, 'base64');
+      return safeTimingEqual(sig, expected)
+        ? { ok: true, reason: 'Cashfree webhook signature verified' }
+        : { ok: false, reason: 'Invalid Cashfree webhook signature' };
+    }
+
+    return safeTimingEqual(sig, hmac(decryptedWebhookSecret, body, 'hex'))
+      ? { ok: true, reason: 'HMAC-SHA256 webhook signature verified' }
+      : { ok: false, reason: 'Invalid HMAC-SHA256 webhook signature' };
   }
 
-  return { testConnection, createOrder, verifyWebhookSignature };
+  /**
+   * Generates a properly signed synthetic webhook envelope for the Admin "Test Webhook" utility
+   * without ever returning the raw signing secret.
+   */
+  function buildTestWebhookEnvelope() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sampleEvent = (meta.webhookEvents && meta.webhookEvents[0] && meta.webhookEvents[0].key) || 'payment.captured';
+
+    if (provider === 'phonepe') {
+      const saltKey = String(decryptedCreds.apiSecret || decryptedWebhookSecret || '').trim();
+      const saltIndex = String(decryptedCreds.saltIndex || '1').trim();
+      if (!saltKey) return { error: 'Enter a Salt Key or Webhook Secret to test PhonePe signatures.' };
+      const inner = Buffer.from(
+        JSON.stringify({ code: 'PAYMENT_SUCCESS', data: { merchantTransactionId: `TEST-${nowSec}`, amount: 15000 } })
+      ).toString('base64');
+      const rawBody = JSON.stringify({ response: inner });
+      const sig = `${crypto.createHash('sha256').update(`${inner}${saltKey}`).digest('hex')}###${saltIndex}`;
+      return { rawBody, signatureHeader: sig, headerName: 'x-verify', headers: { 'x-verify': sig }, eventName: sampleEvent };
+    }
+
+    if (!decryptedWebhookSecret) {
+      return { error: 'Enter and save a Webhook Signing Secret first to test signature verification.' };
+    }
+
+    if (provider === 'stripe') {
+      const rawBody = JSON.stringify({
+        id: `evt_test_${nowSec}`,
+        type: sampleEvent,
+        data: { object: { id: `cs_test_${nowSec}`, amount_total: 15000, currency: currency.toLowerCase() } },
+      });
+      const v1 = crypto.createHmac('sha256', decryptedWebhookSecret).update(`${nowSec}.${rawBody}`).digest('hex');
+      const sig = `t=${nowSec},v1=${v1}`;
+      return { rawBody, signatureHeader: sig, headerName: 'stripe-signature', headers: { 'stripe-signature': sig }, eventName: sampleEvent };
+    }
+
+    if (provider === 'cashfree') {
+      const ts = String(Date.now());
+      const rawBody = JSON.stringify({
+        type: sampleEvent,
+        data: { order: { order_id: `TEST-${nowSec}` }, payment: { payment_status: 'SUCCESS', payment_amount: 150 } },
+      });
+      const sig = crypto.createHmac('sha256', decryptedWebhookSecret).update(`${ts}${rawBody}`).digest('base64');
+      return {
+        rawBody,
+        signatureHeader: sig,
+        headerName: 'x-webhook-signature',
+        headers: { 'x-webhook-signature': sig, 'x-webhook-timestamp': ts },
+        eventName: sampleEvent,
+      };
+    }
+
+    const rawBody = JSON.stringify({
+      event: sampleEvent,
+      payload: { payment: { entity: { id: `pay_test_${nowSec}`, amount: 15000, currency, status: 'captured' } } },
+    });
+    const sig = crypto.createHmac('sha256', decryptedWebhookSecret).update(rawBody).digest('hex');
+    const headerName = meta.webhookSignatureHeader || 'x-webhook-signature';
+    return { rawBody, signatureHeader: sig, headerName, headers: { [headerName]: sig }, eventName: sampleEvent };
+  }
+
+  return { testConnection, createOrder, verifyWebhookSignature, buildTestWebhookEnvelope };
 }
 
 /* ============================================================================
- * GATEWAY STORE, IN-MEMORY CACHE & 24-HOUR HEALTH TELEMETRY
+ * GATEWAY STORE, IN-MEMORY CACHE & HEALTH/ERROR TELEMETRY
  * ========================================================================== */
 
-function createSeedGateways(cryptoHelper) {
+function createSeedGateways() {
   const now = new Date().toISOString();
-  const demoRazorpayCreds = cryptoHelper.encryptJson({
-    apiKey: 'rzp_test_CMSPurnea2026',
-    apiSecret: 'rzp_secret_demo_cms_2026_test_key',
-  });
-  const demoRazorpayWh = cryptoHelper.encryptText('whsec_cms_razorpay_test_2026');
-
+  // SECURITY: Never seed hardcoded API keys or webhook secrets in source code.
+  // Built-in online gateways start unconfigured until the Super Admin enters real keys.
   return [
-    {
+    normalizeGatewayRecord({
       id: 'gw-razorpay',
       providerName: 'razorpay',
       displayName: 'Razorpay',
       isCustom: false,
-      isActive: true,
+      isActive: false,
       isFallback: false,
       isTestMode: true,
-      credentials: demoRazorpayCreds,
-      webhookSecret: demoRazorpayWh,
+      currency: 'INR',
+      autoGenerateReceipt: true,
+      modeConfigs: {
+        test: emptyModeSlot(),
+        live: emptyModeSlot(),
+      },
       convenienceFeeBearer: 'SCHOOL',
       convenienceFeeType: 'PERCENT',
       convenienceFeePercent: 2.0,
       convenienceFeeFlat: 0,
       customMeta: null,
-      lastTestAt: now,
-      lastTestOk: true,
-      lastTestMessage: 'Sandbox test credentials initialized.',
-      updatedBy: 'System Seed',
-      updatedAt: now,
-    },
-    {
+      updatedBy: '',
+      updatedAt: null,
+    }),
+    normalizeGatewayRecord({
       id: 'gw-cashfree',
       providerName: 'cashfree',
       displayName: 'Cashfree Payments',
@@ -658,20 +910,17 @@ function createSeedGateways(cryptoHelper) {
       isActive: false,
       isFallback: false,
       isTestMode: true,
-      credentials: '',
-      webhookSecret: '',
+      currency: 'INR',
+      autoGenerateReceipt: true,
       convenienceFeeBearer: 'SCHOOL',
       convenienceFeeType: 'PERCENT',
       convenienceFeePercent: 1.75,
       convenienceFeeFlat: 0,
       customMeta: null,
-      lastTestAt: null,
-      lastTestOk: null,
-      lastTestMessage: '',
       updatedBy: '',
       updatedAt: null,
-    },
-    {
+    }),
+    normalizeGatewayRecord({
       id: 'gw-phonepe',
       providerName: 'phonepe',
       displayName: 'PhonePe Payment Gateway',
@@ -679,20 +928,17 @@ function createSeedGateways(cryptoHelper) {
       isActive: false,
       isFallback: false,
       isTestMode: true,
-      credentials: '',
-      webhookSecret: '',
+      currency: 'INR',
+      autoGenerateReceipt: true,
       convenienceFeeBearer: 'SCHOOL',
       convenienceFeeType: 'PERCENT',
       convenienceFeePercent: 0,
       convenienceFeeFlat: 0,
       customMeta: null,
-      lastTestAt: null,
-      lastTestOk: null,
-      lastTestMessage: '',
       updatedBy: '',
       updatedAt: null,
-    },
-    {
+    }),
+    normalizeGatewayRecord({
       id: 'gw-payu',
       providerName: 'payu',
       displayName: 'PayU India',
@@ -700,20 +946,17 @@ function createSeedGateways(cryptoHelper) {
       isActive: false,
       isFallback: false,
       isTestMode: true,
-      credentials: '',
-      webhookSecret: '',
+      currency: 'INR',
+      autoGenerateReceipt: true,
       convenienceFeeBearer: 'SCHOOL',
       convenienceFeeType: 'PERCENT',
       convenienceFeePercent: 2.0,
       convenienceFeeFlat: 0,
       customMeta: null,
-      lastTestAt: null,
-      lastTestOk: null,
-      lastTestMessage: '',
       updatedBy: '',
       updatedAt: null,
-    },
-    {
+    }),
+    normalizeGatewayRecord({
       id: 'gw-stripe',
       providerName: 'stripe',
       displayName: 'Stripe',
@@ -721,20 +964,17 @@ function createSeedGateways(cryptoHelper) {
       isActive: false,
       isFallback: false,
       isTestMode: true,
-      credentials: '',
-      webhookSecret: '',
+      currency: 'INR',
+      autoGenerateReceipt: true,
       convenienceFeeBearer: 'USER',
       convenienceFeeType: 'PERCENT',
       convenienceFeePercent: 2.9,
       convenienceFeeFlat: 0,
       customMeta: null,
-      lastTestAt: null,
-      lastTestOk: null,
-      lastTestMessage: '',
       updatedBy: '',
       updatedAt: null,
-    },
-    {
+    }),
+    normalizeGatewayRecord({
       id: 'gw-manual-upi',
       providerName: 'manual_upi',
       displayName: 'Manual UPI & School QR',
@@ -742,8 +982,8 @@ function createSeedGateways(cryptoHelper) {
       isActive: false,
       isFallback: true,
       isTestMode: false,
-      credentials: '',
-      webhookSecret: '',
+      currency: 'INR',
+      autoGenerateReceipt: true,
       convenienceFeeBearer: 'SCHOOL',
       convenienceFeeType: 'FLAT',
       convenienceFeePercent: 0,
@@ -761,7 +1001,7 @@ function createSeedGateways(cryptoHelper) {
       lastTestMessage: 'School UPI ID verified.',
       updatedBy: 'System Seed',
       updatedAt: now,
-    },
+    }),
   ];
 }
 
@@ -769,17 +1009,27 @@ function createSeedHealthEvents() {
   const now = Date.now();
   const h = (hrsAgo) => new Date(now - hrsAgo * 3600 * 1000).toISOString();
   return [
-    { id: 'txh-1', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 240, usedFallback: false, timestamp: h(1.2) },
-    { id: 'txh-2', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 195, usedFallback: false, timestamp: h(2.5) },
-    { id: 'txh-3', providerName: 'razorpay', status: 'success', amount: 200, latencyMs: 280, usedFallback: false, timestamp: h(4.1) },
-    { id: 'txh-4', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 210, usedFallback: false, timestamp: h(6.8) },
-    { id: 'txh-5', providerName: 'razorpay', status: 'failed', amount: 150, latencyMs: 4120, usedFallback: false, timestamp: h(9.3) },
-    { id: 'txh-6', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 225, usedFallback: false, timestamp: h(12.4) },
-    { id: 'txh-7', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 205, usedFallback: false, timestamp: h(16.0) },
-    { id: 'txh-8', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 255, usedFallback: false, timestamp: h(19.5) },
-    { id: 'txh-9', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 85, usedFallback: true, timestamp: h(3.0) },
-    { id: 'txh-10', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 70, usedFallback: false, timestamp: h(8.5) },
-    { id: 'txh-11', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 92, usedFallback: false, timestamp: h(14.2) },
+    { id: 'txh-1', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 240, usedFallback: false, timestamp: h(1.2) },
+    { id: 'txh-2', kind: 'webhook', eventName: 'payment.captured', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 115, usedFallback: false, timestamp: h(1.2) },
+    { id: 'txh-3', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 200, latencyMs: 280, usedFallback: false, timestamp: h(4.1) },
+    { id: 'txh-4', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 210, usedFallback: false, timestamp: h(6.8) },
+    {
+      id: 'txh-5',
+      kind: 'checkout',
+      providerName: 'razorpay',
+      status: 'failed',
+      amount: 150,
+      latencyMs: 4120,
+      usedFallback: false,
+      errorCode: 'GATEWAY_TIMEOUT',
+      errorMessage: 'Upstream checkout handshake timed out after 4120ms.',
+      actionableHint: 'Run Test Connection to verify Razorpay API reachability and keep a Secondary Fallback active.',
+      retryable: true,
+      timestamp: h(9.3),
+    },
+    { id: 'txh-6', kind: 'checkout', providerName: 'razorpay', status: 'success', amount: 150, latencyMs: 225, usedFallback: false, timestamp: h(12.4) },
+    { id: 'txh-9', kind: 'checkout', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 85, usedFallback: true, timestamp: h(3.0) },
+    { id: 'txh-10', kind: 'checkout', providerName: 'manual_upi', status: 'success', amount: 150, latencyMs: 70, usedFallback: false, timestamp: h(8.5) },
   ];
 }
 
@@ -788,7 +1038,6 @@ function createGatewayEngine(dataDir) {
   const healthPath = path.join(dataDir, HEALTH_FILE);
   const cryptoHelper = createCryptoHelper(dataDir);
 
-  // Short-term in-memory cache with instant invalidation on any write
   let memoryCache = null;
   let cacheExpiresAt = 0;
 
@@ -801,20 +1050,28 @@ function createGatewayEngine(dataDir) {
     if (memoryCache && Date.now() < cacheExpiresAt) {
       return memoryCache;
     }
-    let list = null;
+    let raw;
     try {
-      if (fs.existsSync(configPath)) {
-        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          list = parsed;
-        }
+      raw = fs.readFileSync(configPath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        const seeded = createSeedGateways();
+        writeConfigs(seeded);
+        memoryCache = seeded;
+        cacheExpiresAt = Date.now() + CACHE_TTL_MS;
+        return seeded;
       }
-    } catch {
-      list = null;
+      console.error('[payment-gateway] Transient I/O error reading payment-gateways.json (preserved):', err.message);
+      throw Object.assign(new Error('Unable to read payment gateway configuration. Please retry.'), { status: 503 });
     }
-    if (!list) {
-      list = createSeedGateways(cryptoHelper);
-      writeConfigs(list);
+    let list;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Empty gateway config array');
+      list = parsed.map(normalizeGatewayRecord);
+    } catch (err) {
+      console.error('[payment-gateway] Corrupt payment-gateways.json (preserved, NOT overwritten):', err.message);
+      throw Object.assign(new Error('Payment gateway configuration file could not be parsed.'), { status: 500 });
     }
     memoryCache = list;
     cacheExpiresAt = Date.now() + CACHE_TTL_MS;
@@ -823,20 +1080,32 @@ function createGatewayEngine(dataDir) {
 
   function writeConfigs(list) {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    const tmp = `${configPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(list, null, 2), 'utf8');
-    fs.renameSync(tmp, configPath);
+    const normalized = list.map(normalizeGatewayRecord);
+    const tmp = `${configPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
+      fs.renameSync(tmp, configPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
     invalidateCache();
   }
 
   function readHealthEvents() {
     try {
-      if (fs.existsSync(healthPath)) {
-        const parsed = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
-        if (Array.isArray(parsed)) return parsed;
+      const raw = fs.readFileSync(healthPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.warn('[payment-gateway] Could not read gateway-transactions.json:', err.message);
+        return [];
       }
-    } catch {
-      // regenerate below
     }
     const seed = createSeedHealthEvents();
     writeHealthEvents(seed);
@@ -846,50 +1115,142 @@ function createGatewayEngine(dataDir) {
   function writeHealthEvents(events) {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
     const trimmed = events.slice(0, 2000);
-    const tmp = `${healthPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(trimmed, null, 2), 'utf8');
-    fs.renameSync(tmp, healthPath);
+    const tmp = `${healthPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(trimmed, null, 2), 'utf8');
+      fs.renameSync(tmp, healthPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
   }
 
-  function recordTransactionEvent({ providerName, status, amount = 0, latencyMs = 0, usedFallback = false, orderId = '' }) {
+  function recordTransactionEvent({
+    providerName,
+    status,
+    kind = 'checkout',
+    eventName = '',
+    amount = 0,
+    latencyMs = 0,
+    usedFallback = false,
+    orderId = '',
+    applicationId = '',
+    errorCode = '',
+    errorMessage = '',
+    actionableHint = '',
+    retryable = false,
+  }) {
     const events = readHealthEvents();
-    events.unshift({
+    const record = {
       id: `txh-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      kind: kind === 'webhook' ? 'webhook' : kind === 'test' ? 'test' : 'checkout',
       providerName: String(providerName || 'unknown'),
       status: status === 'failed' ? 'failed' : status === 'pending' ? 'pending' : 'success',
       amount: Number(amount) || 0,
       latencyMs: Math.max(0, Math.round(Number(latencyMs) || 0)),
       usedFallback: Boolean(usedFallback),
-      orderId: String(orderId || ''),
+      orderId: String(orderId || '').slice(0, 80),
+      applicationId: String(applicationId || '').slice(0, 60),
+      eventName: String(eventName || '').slice(0, 80),
+      errorCode: String(errorCode || '').slice(0, 60),
+      errorMessage: String(errorMessage || '').slice(0, 300),
+      actionableHint: String(actionableHint || '').slice(0, 300),
+      retryable: Boolean(retryable),
+      resolved: false,
       timestamp: new Date().toISOString(),
-    });
+    };
+    events.unshift(record);
     writeHealthEvents(events);
+    return record;
   }
 
-  function isGatewayConfigured(cfg) {
+  function recordWebhookEventReceived(providerName, eventName) {
+    if (!providerName || !eventName) return;
+    const cleanKey = String(eventName).trim().slice(0, 80);
+    if (!cleanKey || cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') return;
+    const configs = readConfigs().map((c) => ({ ...c }));
+    const idx = configs.findIndex((c) => c.providerName === providerName);
+    if (idx === -1) return;
+    const prevMap = Object.assign(Object.create(null), configs[idx].webhookEventsReceived || {});
+    const existing = Object.prototype.hasOwnProperty.call(prevMap, cleanKey) ? prevMap[cleanKey] : { count: 0, lastAt: null };
+    prevMap[cleanKey] = { count: (Number(existing.count) || 0) + 1, lastAt: new Date().toISOString() };
+    configs[idx].webhookEventsReceived = prevMap;
+    writeConfigs(configs);
+  }
+
+  function isSlotConfigured(cfg, modeName) {
     if (cfg.providerName === 'manual_upi' || cfg.isCustom) {
       return Boolean(cfg.customMeta && String(cfg.customMeta.upiId || '').trim());
     }
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
     const meta = getProviderMeta(cfg.providerName, cfg);
-    const decrypted = cryptoHelper.decryptJson(cfg.credentials);
+    const decrypted = cryptoHelper.decryptJson(slot.credentials);
     return meta.fields.every((f) => !f.required || Boolean(String(decrypted[f.key] || '').trim()));
   }
 
-  function computeHealth24h(configs) {
+  function isGatewayConfigured(cfg, modeOverride) {
+    const modeName = modeOverride || (cfg.isTestMode ? 'test' : 'live');
+    return isSlotConfigured(cfg, modeName);
+  }
+
+  function buildModeEnvView(cfg, modeName) {
+    const meta = getProviderMeta(cfg.providerName, cfg);
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+    const decryptedCreds = cryptoHelper.decryptJson(slot.credentials);
+    const decryptedWh = cryptoHelper.decryptText(slot.webhookSecret);
+
+    const credentialFields = meta.fields.map((f) => {
+      const rawVal = String(decryptedCreds[f.key] || '');
+      return {
+        key: f.key,
+        label: f.label,
+        placeholder: modeName === 'live' && f.livePlaceholder ? f.livePlaceholder : f.placeholder,
+        secret: f.secret,
+        required: f.required,
+        hint: f.hint || '',
+        // SECURITY: Secret values are NEVER sent back in plain text
+        value: f.secret ? '' : rawVal,
+        maskedValue: f.secret ? maskSecret(rawVal) : '',
+        isSet: Boolean(rawVal),
+      };
+    });
+
+    return {
+      mode: modeName,
+      configured: isSlotConfigured(cfg, modeName),
+      credentialFields,
+      hasWebhookSecret: Boolean(decryptedWh),
+      maskedWebhookSecret: maskSecret(decryptedWh),
+      lastTestAt: slot.lastTestAt || null,
+      lastTestOk: slot.lastTestOk ?? null,
+      lastTestMessage: slot.lastTestMessage || '',
+    };
+  }
+
+  function computeTelemetry(configs) {
+    const allEvents = readHealthEvents();
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    const recent = readHealthEvents().filter((e) => {
+    const recent24h = allEvents.filter((e) => {
       const ts = new Date(e.timestamp).getTime();
       return !Number.isNaN(ts) && ts >= cutoff;
     });
 
-    return configs.map((cfg) => {
-      const rows = recent.filter((e) => e.providerName === cfg.providerName);
-      const total = rows.length;
-      const succeeded = rows.filter((e) => e.status === 'success').length;
-      const failed = rows.filter((e) => e.status === 'failed').length;
-      const fallbackTriggered = rows.filter((e) => e.usedFallback).length;
+    const lastSuccessEvent = allEvents.find((e) => e.status === 'success' && e.kind !== 'test') || null;
+    const lastWebhookEvent = allEvents.find((e) => e.kind === 'webhook' && e.status === 'success') || null;
+
+    const health24h = configs.map((cfg) => {
+      const rows24h = recent24h.filter((e) => e.providerName === cfg.providerName);
+      const rowsAll = allEvents.filter((e) => e.providerName === cfg.providerName);
+      const total = rows24h.length;
+      const succeeded = rows24h.filter((e) => e.status === 'success').length;
+      const failed = rows24h.filter((e) => e.status === 'failed').length;
+      const fallbackTriggered = rows24h.filter((e) => e.usedFallback).length;
       const avgLatencyMs = total
-        ? Math.round(rows.reduce((sum, r) => sum + (Number(r.latencyMs) || 0), 0) / total)
+        ? Math.round(rows24h.reduce((sum, r) => sum + (Number(r.latencyMs) || 0), 0) / total)
         : 0;
       const successRate = total > 0 ? Math.round((succeeded / total) * 1000) / 10 : null;
       const healthStatus =
@@ -900,6 +1261,10 @@ function createGatewayEngine(dataDir) {
             : successRate >= 80
               ? 'degraded'
               : 'down';
+
+      const lastSuccess = rowsAll.find((e) => e.status === 'success' && e.kind !== 'test') || null;
+      const lastWebhook = rowsAll.find((e) => e.kind === 'webhook' && e.status === 'success') || null;
+      const lastError = rowsAll.find((e) => e.status === 'failed' && !e.resolved) || null;
 
       return {
         gatewayId: cfg.id,
@@ -914,69 +1279,152 @@ function createGatewayEngine(dataDir) {
         avgLatencyMs,
         successRate,
         healthStatus,
+        lastSuccessAt: lastSuccess ? lastSuccess.timestamp : null,
+        lastWebhookAt: lastWebhook ? lastWebhook.timestamp : null,
+        lastErrorAt: lastError ? lastError.timestamp : null,
+        lastErrorMessage: lastError ? lastError.errorMessage || 'Recent transaction failed.' : '',
       };
     });
+
+    const recentErrors = allEvents
+      .filter((e) => e.status === 'failed')
+      .slice(0, 30)
+      .map((e) => {
+        const gw = configs.find((c) => c.providerName === e.providerName);
+        return {
+          id: e.id,
+          kind: e.kind === 'webhook' ? 'webhook' : 'checkout',
+          gatewayId: gw ? gw.id : '',
+          providerName: e.providerName,
+          displayName: gw ? gw.displayName : e.providerName,
+          eventName: e.eventName || '',
+          orderId: e.orderId || '',
+          applicationId: e.applicationId || '',
+          amount: Number(e.amount) || 0,
+          errorCode: e.errorCode || (e.kind === 'webhook' ? 'WEBHOOK_ERROR' : 'CHECKOUT_ERROR'),
+          errorMessage:
+            e.errorMessage ||
+            (e.kind === 'webhook'
+              ? 'Webhook signature verification or payload processing failed.'
+              : 'Payment initiation or transaction failed at gateway.'),
+          actionableHint:
+            e.actionableHint ||
+            (e.kind === 'webhook'
+              ? 'Verify that the Webhook Signing Secret in this portal matches your provider dashboard.'
+              : 'Run Test Connection to check API credentials and ensure a Secondary Fallback gateway is enabled.'),
+          retryable: e.retryable !== false,
+          resolved: Boolean(e.resolved),
+          retriedAt: e.retriedAt || null,
+          timestamp: e.timestamp,
+        };
+      });
+
+    return {
+      health24h,
+      recentErrors,
+      unresolvedErrorCount: recentErrors.filter((e) => !e.resolved).length,
+      lastSuccessTransaction: lastSuccessEvent
+        ? {
+            timestamp: lastSuccessEvent.timestamp,
+            providerName: lastSuccessEvent.providerName,
+            amount: Number(lastSuccessEvent.amount) || 0,
+          }
+        : null,
+      lastWebhookReceived: lastWebhookEvent
+        ? {
+            timestamp: lastWebhookEvent.timestamp,
+            providerName: lastWebhookEvent.providerName,
+            eventName: lastWebhookEvent.eventName || 'verified',
+          }
+        : null,
+    };
   }
 
   /** Safe admin representation: NEVER includes decrypted secrets. */
-  function toAdminCard(cfg, baseUrl) {
-    const meta = getProviderMeta(cfg.providerName, cfg);
-    const decryptedCreds = cryptoHelper.decryptJson(cfg.credentials);
-    const decryptedWh = cryptoHelper.decryptText(cfg.webhookSecret);
-    const configured = isGatewayConfigured(cfg);
-    const status = cfg.isActive ? 'Active' : configured ? 'Configured' : 'Not Configured';
+  function toAdminCard(cfg, baseUrl, healthRow) {
+    const norm = normalizeGatewayRecord(cfg);
+    const meta = getProviderMeta(norm.providerName, norm);
+    const activeModeName = norm.isTestMode ? 'test' : 'live';
+    const testEnv = buildModeEnvView(norm, 'test');
+    const liveEnv = buildModeEnvView(norm, 'live');
+    const activeEnv = activeModeName === 'test' ? testEnv : liveEnv;
 
-    const credentialFields = meta.fields.map((f) => {
-      const rawVal = String(decryptedCreds[f.key] || '');
+    const configured = activeEnv.configured;
+    const status = norm.isActive ? 'Active' : configured ? 'Configured' : 'Not Configured';
+
+    // Smart connection status badge: Connected | Error | Disconnected
+    let connectionStatus = 'Disconnected';
+    if (!configured) {
+      connectionStatus = 'Disconnected';
+    } else if (activeEnv.lastTestOk === false || (healthRow && healthRow.healthStatus === 'down')) {
+      connectionStatus = 'Error';
+    } else if (norm.isActive || activeEnv.lastTestOk === true || configured) {
+      connectionStatus = 'Connected';
+    }
+
+    const receivedMap = norm.webhookEventsReceived || {};
+    const webhookEventChecklist = (meta.webhookEvents || []).map((ev) => {
+      const hit = receivedMap[ev.key] || null;
       return {
-        key: f.key,
-        label: f.label,
-        placeholder: f.placeholder,
-        secret: f.secret,
-        required: f.required,
-        hint: f.hint || '',
-        // SECURITY: Secret values are NEVER sent back in plain text
-        value: f.secret ? '' : rawVal,
-        maskedValue: f.secret ? maskSecret(rawVal) : '',
-        isSet: Boolean(rawVal),
+        key: ev.key,
+        label: ev.label,
+        required: Boolean(ev.required),
+        receivedCount: hit ? Number(hit.count) || 0 : 0,
+        lastReceivedAt: hit ? hit.lastAt || null : null,
       };
     });
 
     const cleanBase = String(baseUrl || process.env.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
     return {
-      id: cfg.id,
-      providerName: cfg.providerName,
-      displayName: cfg.displayName,
+      id: norm.id,
+      providerName: norm.providerName,
+      displayName: norm.displayName,
       tagline: meta.tagline,
       brandColor: meta.brandColor,
       accentColor: meta.accentColor,
-      isCustom: Boolean(cfg.isCustom),
-      isActive: Boolean(cfg.isActive),
-      isFallback: Boolean(cfg.isFallback),
-      isTestMode: Boolean(cfg.isTestMode),
+      isCustom: Boolean(norm.isCustom),
+      isActive: Boolean(norm.isActive),
+      isFallback: Boolean(norm.isFallback),
+      isTestMode: Boolean(norm.isTestMode),
       status,
+      connectionStatus,
       configured,
-      credentialFields,
-      hasWebhookSecret: Boolean(decryptedWh),
-      maskedWebhookSecret: maskSecret(decryptedWh),
-      webhookUrl: `${cleanBase}/api/webhooks/${encodeURIComponent(cfg.providerName)}`,
+      currency: norm.currency,
+      autoGenerateReceipt: Boolean(norm.autoGenerateReceipt),
+      credentialFields: activeEnv.credentialFields,
+      hasWebhookSecret: activeEnv.hasWebhookSecret,
+      maskedWebhookSecret: activeEnv.maskedWebhookSecret,
+      environments: {
+        test: testEnv,
+        live: liveEnv,
+      },
+      webhookUrl: `${cleanBase}/api/webhooks/${encodeURIComponent(norm.providerName)}`,
+      webhookSignatureHeader: meta.webhookSignatureHeader || 'x-webhook-signature',
       webhookInstructions: meta.webhookInstructions,
-      convenienceFeeBearer: cfg.convenienceFeeBearer === 'USER' ? 'USER' : 'SCHOOL',
-      convenienceFeeType: cfg.convenienceFeeType === 'FLAT' ? 'FLAT' : 'PERCENT',
-      convenienceFeePercent: Number(cfg.convenienceFeePercent || 0),
-      convenienceFeeFlat: Number(cfg.convenienceFeeFlat || 0),
-      customMeta: cfg.customMeta || null,
-      lastTestAt: cfg.lastTestAt || null,
-      lastTestOk: cfg.lastTestOk ?? null,
-      lastTestMessage: cfg.lastTestMessage || '',
-      updatedBy: cfg.updatedBy || '',
-      updatedAt: cfg.updatedAt || null,
+      webhookEventChecklist,
+      convenienceFeeBearer: norm.convenienceFeeBearer === 'USER' ? 'USER' : 'SCHOOL',
+      convenienceFeeType: norm.convenienceFeeType === 'FLAT' ? 'FLAT' : 'PERCENT',
+      convenienceFeePercent: Number(norm.convenienceFeePercent || 0),
+      convenienceFeeFlat: Number(norm.convenienceFeeFlat || 0),
+      customMeta: norm.customMeta || null,
+      lastTestAt: activeEnv.lastTestAt,
+      lastTestOk: activeEnv.lastTestOk,
+      lastTestMessage: activeEnv.lastTestMessage,
+      lastSuccessAt: healthRow ? healthRow.lastSuccessAt : null,
+      lastWebhookAt: healthRow ? healthRow.lastWebhookAt : null,
+      lastErrorMessage: healthRow ? healthRow.lastErrorMessage : '',
+      updatedBy: norm.updatedBy || '',
+      updatedAt: norm.updatedAt || null,
     };
   }
 
   function getAdminDashboard(baseUrl) {
     const configs = readConfigs();
-    const gateways = configs.map((c) => toAdminCard(c, baseUrl));
+    const telemetry = computeTelemetry(configs);
+    const gateways = configs.map((c) => {
+      const h = telemetry.health24h.find((row) => row.gatewayId === c.id);
+      return toAdminCard(c, baseUrl, h);
+    });
     const active = gateways.find((g) => g.isActive) || null;
     const fallback = gateways.find((g) => g.isFallback) || null;
     return {
@@ -985,32 +1433,37 @@ function createGatewayEngine(dataDir) {
       encryptionAlgorithm: 'AES-256-GCM',
       encryptionKeySource: cryptoHelper.getEncryptionSource(),
       cacheTtlSeconds: Math.round(CACHE_TTL_MS / 1000),
+      supportedCurrencies: SUPPORTED_CURRENCIES,
       gateways,
-      health24h: computeHealth24h(configs),
+      health24h: telemetry.health24h,
+      recentErrors: telemetry.recentErrors,
+      unresolvedErrorCount: telemetry.unresolvedErrorCount,
+      lastSuccessTransaction: telemetry.lastSuccessTransaction,
+      lastWebhookReceived: telemetry.lastWebhookReceived,
     };
   }
 
-  /** Save gateway configuration (encrypting secrets with AES-256-GCM). Returns { gateway, changes, before, after } or { error }. */
+  /** Save gateway configuration (encrypting Test and Live secrets separately with AES-256-GCM). */
   function updateGateway(id, body, actorName, baseUrl) {
-    const configs = readConfigs().map((c) => ({ ...c }));
+    const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const idx = configs.findIndex((c) => c.id === id || c.providerName === id);
     if (idx === -1) return { error: 'Payment gateway not found.', status: 404 };
 
     const prev = configs[idx];
     const meta = getProviderMeta(prev.providerName, prev);
-    const existingCreds = cryptoHelper.decryptJson(prev.credentials);
-    const nextCreds = { ...existingCreds };
     const changes = [];
     const beforeSnap = {
       isActive: Boolean(prev.isActive),
       isFallback: Boolean(prev.isFallback),
       isTestMode: Boolean(prev.isTestMode),
+      currency: prev.currency,
+      autoGenerateReceipt: Boolean(prev.autoGenerateReceipt),
       convenienceFeeBearer: prev.convenienceFeeBearer,
+      convenienceFeeType: prev.convenienceFeeType,
       convenienceFeePercent: prev.convenienceFeePercent,
       convenienceFeeFlat: prev.convenienceFeeFlat,
     };
 
-    // Update display name for custom gateways
     if (prev.isCustom && typeof body.displayName === 'string' && body.displayName.trim()) {
       const cleanName = body.displayName.trim().slice(0, 60);
       if (cleanName !== prev.displayName) {
@@ -1019,40 +1472,131 @@ function createGatewayEngine(dataDir) {
       }
     }
 
-    // Environment Mode Switch (Test ↔ Live)
-    if (body.isTestMode !== undefined) {
+    // Environment Mode Switch (Test <-> Live)
+    if (body.isTestMode !== undefined && !(prev.providerName === 'manual_upi' || prev.isCustom)) {
       const nextTest = Boolean(body.isTestMode);
       if (nextTest !== Boolean(prev.isTestMode)) {
-        changes.push(`mode (${prev.isTestMode ? 'Test' : 'Live'} → ${nextTest ? 'Test' : 'Live'})`);
+        changes.push(`Mode (${prev.isTestMode ? 'Test' : 'Live'} → ${nextTest ? 'Test' : 'Live'})`);
       }
       prev.isTestMode = nextTest;
     }
 
-    // Dynamic Credentials (encrypt into AES-256-GCM JSON)
-    if (body.credentials && typeof body.credentials === 'object') {
-      for (const f of meta.fields) {
-        if (!(f.key in body.credentials)) continue;
-        const incoming = String(body.credentials[f.key] == null ? '' : body.credentials[f.key]).trim();
-        if (f.secret) {
-          if (!incoming) continue; // Blank means keep existing encrypted secret
-          if (incoming.length > 300) return { error: `${f.label} is too long.`, status: 400 };
-          nextCreds[f.key] = incoming;
-          changes.push(`${f.label} (encrypted secret updated)`);
-        } else {
-          if (incoming.length > 200) return { error: `${f.label} is too long.`, status: 400 };
-          if (incoming !== String(existingCreds[f.key] || '')) {
-            changes.push(f.label);
+    // Determine which environment vault(s) are being updated
+    const targetMode =
+      body.credentialMode === 'test' || body.credentialMode === 'live'
+        ? body.credentialMode
+        : prev.isTestMode
+          ? 'test'
+          : 'live';
+
+    const applyModeUpdate = (modeName, credsPayload, whSecretPayload) => {
+      const slot = { ...(prev.modeConfigs[modeName] || emptyModeSlot()) };
+      const existingCreds = cryptoHelper.decryptJson(slot.credentials);
+      const nextCreds = { ...existingCreds };
+      const modeLabel = modeName === 'test' ? 'Test' : 'Live';
+
+      if (credsPayload && typeof credsPayload === 'object') {
+        for (const f of meta.fields) {
+          if (!(f.key in credsPayload)) continue;
+          const incoming = String(credsPayload[f.key] == null ? '' : credsPayload[f.key]).trim();
+          if (f.secret) {
+            if (!incoming) continue; // Blank means keep existing encrypted secret
+            if (incoming.length > 300) return { error: `${f.label} (${modeLabel}) is too long.`, status: 400 };
+            nextCreds[f.key] = incoming;
+            changes.push(`${f.label} [${modeLabel}] (encrypted secret rotated)`);
+          } else {
+            if (incoming.length > 200) return { error: `${f.label} (${modeLabel}) is too long.`, status: 400 };
+            if (/\s/.test(incoming)) return { error: `${f.label} (${modeLabel}) must not contain spaces.`, status: 400 };
+            if (incoming !== String(existingCreds[f.key] || '')) {
+              changes.push(`${f.label} [${modeLabel}]`);
+            }
+            nextCreds[f.key] = incoming;
           }
-          nextCreds[f.key] = incoming;
+        }
+        slot.credentials = Object.keys(nextCreds).length > 0 ? cryptoHelper.encryptJson(nextCreds) : '';
+      }
+
+      // Environment prefix guard — prevents pasting Test keys into Live mode or vice versa
+      if (prev.providerName === 'razorpay' || prev.providerName === 'stripe') {
+        const keyField = prev.providerName === 'razorpay' ? 'apiKey' : 'publishableKey';
+        const key = String(nextCreds[keyField] || '');
+        const want =
+          prev.providerName === 'razorpay'
+            ? modeName === 'test'
+              ? 'rzp_test_'
+              : 'rzp_live_'
+            : modeName === 'test'
+              ? 'pk_test_'
+              : 'pk_live_';
+        if (key && !key.startsWith(want)) {
+          return {
+            error: `${meta.fields.find((f) => f.key === keyField).label} must start with "${want}" in ${modeLabel} mode.`,
+            status: 400,
+          };
+        }
+        if (prev.providerName === 'stripe') {
+          const sk = String(nextCreds.apiSecret || '');
+          const wantSk = modeName === 'test' ? 'sk_test_' : 'sk_live_';
+          const wantRk = modeName === 'test' ? 'rk_test_' : 'rk_live_';
+          if (sk && !sk.startsWith(wantSk) && !sk.startsWith(wantRk)) {
+            return {
+              error: `Stripe Secret Key must start with "${wantSk}" in ${modeLabel} mode.`,
+              status: 400,
+            };
+          }
         }
       }
-      prev.credentials = Object.keys(nextCreds).length > 0 ? cryptoHelper.encryptJson(nextCreds) : '';
+      if (prev.providerName === 'phonepe' && nextCreds.saltIndex && !/^\d+$/.test(String(nextCreds.saltIndex))) {
+        return { error: `PhonePe Salt Index (${modeLabel}) must be a positive number (e.g. 1).`, status: 400 };
+      }
+
+      if (typeof whSecretPayload === 'string' && whSecretPayload.trim()) {
+        if (whSecretPayload.trim().length > 300) {
+          return { error: `Webhook Secret (${modeLabel}) is too long.`, status: 400 };
+        }
+        slot.webhookSecret = cryptoHelper.encryptText(whSecretPayload.trim());
+        changes.push(`Webhook Secret [${modeLabel}] (encrypted)`);
+      }
+
+      prev.modeConfigs[modeName] = slot;
+      return null;
+    };
+
+    // Support both per-environment `environments` object AND legacy single `credentials`/`webhookSecret`
+    if (body.environments && typeof body.environments === 'object') {
+      for (const modeName of ['test', 'live']) {
+        const envPatch = body.environments[modeName];
+        if (!envPatch || typeof envPatch !== 'object') continue;
+        const err = applyModeUpdate(modeName, envPatch.credentials, envPatch.webhookSecret);
+        if (err) return err;
+      }
+    } else if (body.credentials || body.webhookSecret) {
+      const err = applyModeUpdate(targetMode, body.credentials, body.webhookSecret);
+      if (err) return err;
     }
 
-    // Webhook Secret (encrypted string; blank keeps existing)
-    if (typeof body.webhookSecret === 'string' && body.webhookSecret.trim()) {
-      prev.webhookSecret = cryptoHelper.encryptText(body.webhookSecret.trim());
-      changes.push('Webhook Secret (encrypted)');
+    // Sync top-level legacy mirrors to active mode
+    const activeSlot = prev.modeConfigs[prev.isTestMode ? 'test' : 'live'];
+    prev.credentials = activeSlot.credentials;
+    prev.webhookSecret = activeSlot.webhookSecret;
+
+    // Currency & Auto-Receipt settings
+    if (body.currency !== undefined) {
+      const cur = String(body.currency || '').trim().toUpperCase();
+      if (!SUPPORTED_CURRENCIES.includes(cur)) {
+        return { error: `Unsupported currency "${cur}". Allowed: ${SUPPORTED_CURRENCIES.join(', ')}.`, status: 400 };
+      }
+      if (cur !== prev.currency) {
+        changes.push(`Currency (${prev.currency} → ${cur})`);
+        prev.currency = cur;
+      }
+    }
+    if (body.autoGenerateReceipt !== undefined) {
+      const nextAuto = Boolean(body.autoGenerateReceipt);
+      if (nextAuto !== Boolean(prev.autoGenerateReceipt)) {
+        changes.push(`Auto-Receipt (${nextAuto ? 'Enabled' : 'Disabled'})`);
+        prev.autoGenerateReceipt = nextAuto;
+      }
     }
 
     // Custom / Manual UPI metadata
@@ -1066,6 +1610,9 @@ function createGatewayEngine(dataDir) {
       };
       if (nextCustom.upiId && !/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(nextCustom.upiId)) {
         return { error: 'Please enter a valid UPI ID (e.g. cmsmirganj@sbi).', status: 400 };
+      }
+      if (nextCustom.qrImageUrl && !isSafeImageUrl(nextCustom.qrImageUrl)) {
+        return { error: 'QR image must be an https:// link or a picture uploaded to this website (/uploads/…).', status: 400 };
       }
       if (JSON.stringify(nextCustom) !== JSON.stringify(prev.customMeta || {})) {
         changes.push('Manual UPI / QR settings');
@@ -1081,17 +1628,36 @@ function createGatewayEngine(dataDir) {
       prev.convenienceFeeBearer = body.convenienceFeeBearer;
     }
     if (body.convenienceFeeType === 'PERCENT' || body.convenienceFeeType === 'FLAT') {
+      if (body.convenienceFeeType !== prev.convenienceFeeType) {
+        changes.push(`Fee Structure (${body.convenienceFeeType})`);
+      }
       prev.convenienceFeeType = body.convenienceFeeType;
     }
     if (body.convenienceFeePercent !== undefined) {
-      const pct = Math.min(25, Math.max(0, Number(body.convenienceFeePercent) || 0));
+      const rawPct = Number(body.convenienceFeePercent);
+      if (!Number.isFinite(rawPct) || rawPct < 0 || rawPct > 25) {
+        return { error: 'Convenience fee percentage must be between 0% and 25%.', status: 400 };
+      }
+      const pct = Math.round(rawPct * 100) / 100;
       if (pct !== Number(prev.convenienceFeePercent || 0)) changes.push(`Convenience Fee (${pct}%)`);
       prev.convenienceFeePercent = pct;
     }
     if (body.convenienceFeeFlat !== undefined) {
-      const flat = Math.min(5000, Math.max(0, Number(body.convenienceFeeFlat) || 0));
-      if (flat !== Number(prev.convenienceFeeFlat || 0)) changes.push(`Flat Convenience Fee (₹${flat})`);
+      const rawFlat = Number(body.convenienceFeeFlat);
+      if (!Number.isFinite(rawFlat) || rawFlat < 0 || rawFlat > 5000) {
+        return { error: 'Flat convenience fee must be between 0 and 5,000.', status: 400 };
+      }
+      const flat = Math.round(rawFlat * 100) / 100;
+      if (flat !== Number(prev.convenienceFeeFlat || 0)) changes.push(`Flat Fee (${prev.currency} ${flat})`);
       prev.convenienceFeeFlat = flat;
+    }
+
+    // Prevent leaving an active gateway in an unconfigured mode after switching Test <-> Live
+    if (prev.isActive && !isGatewayConfigured(prev)) {
+      return {
+        error: `${prev.displayName} is currently active. Enter required ${prev.isTestMode ? 'Sandbox / Test' : 'Live / Production'} credentials before switching to ${prev.isTestMode ? 'Test' : 'Live'} mode.`,
+        status: 400,
+      };
     }
 
     // Primary active switch (enforces single primary active gateway)
@@ -1099,7 +1665,7 @@ function createGatewayEngine(dataDir) {
       const wantActive = Boolean(body.isActive);
       if (wantActive && !isGatewayConfigured(prev)) {
         return {
-          error: `Please enter required credentials for ${prev.displayName} before activating it.`,
+          error: `Please enter required ${prev.isTestMode ? 'Sandbox / Test' : 'Live / Production'} credentials for ${prev.displayName} before activating it.`,
           status: 400,
         };
       }
@@ -1139,18 +1705,24 @@ function createGatewayEngine(dataDir) {
     configs[idx] = prev;
     writeConfigs(configs);
 
+    const dashboard = getAdminDashboard(baseUrl);
+    const updatedCard = dashboard.gateways.find((g) => g.id === prev.id);
+
     const afterSnap = {
       isActive: Boolean(prev.isActive),
       isFallback: Boolean(prev.isFallback),
       isTestMode: Boolean(prev.isTestMode),
+      currency: prev.currency,
+      autoGenerateReceipt: Boolean(prev.autoGenerateReceipt),
       convenienceFeeBearer: prev.convenienceFeeBearer,
+      convenienceFeeType: prev.convenienceFeeType,
       convenienceFeePercent: prev.convenienceFeePercent,
       convenienceFeeFlat: prev.convenienceFeeFlat,
     };
 
     return {
-      gateway: toAdminCard(prev, baseUrl),
-      dashboard: getAdminDashboard(baseUrl),
+      gateway: updatedCard,
+      dashboard,
       changes,
       before: beforeSnap,
       after: afterSnap,
@@ -1164,11 +1736,14 @@ function createGatewayEngine(dataDir) {
     if (!/^[\w.\-]{2,}@[A-Za-z0-9.\-]{2,}$/.test(upiId)) {
       return { error: 'Enter a valid UPI ID (e.g., cmsmirganj@sbi).', status: 400 };
     }
+    if (body.qrImageUrl && !isSafeImageUrl(String(body.qrImageUrl).trim())) {
+      return { error: 'QR image must be an https:// link or a picture uploaded to this website (/uploads/…).', status: 400 };
+    }
 
-    const configs = readConfigs().map((c) => ({ ...c }));
+    const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const slug = `custom_upi_${Date.now().toString(36)}`;
     const now = new Date().toISOString();
-    const created = {
+    const created = normalizeGatewayRecord({
       id: `gw-${slug}`,
       providerName: slug,
       displayName,
@@ -1176,12 +1751,12 @@ function createGatewayEngine(dataDir) {
       isActive: Boolean(body.setAsActive),
       isFallback: !body.setAsActive && Boolean(body.setAsFallback),
       isTestMode: false,
-      credentials: '',
-      webhookSecret: '',
+      currency: SUPPORTED_CURRENCIES.includes(body.currency) ? body.currency : 'INR',
+      autoGenerateReceipt: body.autoGenerateReceipt !== false,
       convenienceFeeBearer: body.convenienceFeeBearer === 'USER' ? 'USER' : 'SCHOOL',
       convenienceFeeType: body.convenienceFeeType === 'FLAT' ? 'FLAT' : 'PERCENT',
-      convenienceFeePercent: Math.max(0, Number(body.convenienceFeePercent) || 0),
-      convenienceFeeFlat: Math.max(0, Number(body.convenienceFeeFlat) || 0),
+      convenienceFeePercent: Math.min(25, Math.max(0, Number(body.convenienceFeePercent) || 0)),
+      convenienceFeeFlat: Math.min(5000, Math.max(0, Number(body.convenienceFeeFlat) || 0)),
       customMeta: {
         upiId,
         payeeName: String(body.payeeName || 'Christ Mission School, Purnea').trim().slice(0, 80),
@@ -1199,7 +1774,7 @@ function createGatewayEngine(dataDir) {
       lastTestMessage: 'Custom UPI ID validated.',
       updatedBy: actorName || 'Super Admin',
       updatedAt: now,
-    };
+    });
 
     if (created.isActive) {
       configs.forEach((c) => {
@@ -1214,9 +1789,10 @@ function createGatewayEngine(dataDir) {
     configs.push(created);
     writeConfigs(configs);
 
+    const dashboard = getAdminDashboard(baseUrl);
     return {
-      gateway: toAdminCard(created, baseUrl),
-      dashboard: getAdminDashboard(baseUrl),
+      gateway: dashboard.gateways.find((g) => g.id === created.id),
+      dashboard,
     };
   }
 
@@ -1235,50 +1811,236 @@ function createGatewayEngine(dataDir) {
     return { deletedName: target.displayName, dashboard: getAdminDashboard(baseUrl) };
   }
 
+  /**
+   * Tests credentials for the specified (or active) environment mode WITHOUT clobbering the other mode's vault.
+   * Properly honors cleared non-secret fields in draftBody instead of silently reusing stale keys.
+   */
   async function testGatewayConnection(id, draftBody = null) {
-    const configs = readConfigs().map((c) => ({ ...c }));
+    const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const idx = configs.findIndex((c) => c.id === id || c.providerName === id);
     if (idx === -1) return { error: 'Gateway not found.', status: 404 };
 
     const cfg = { ...configs[idx] };
-    const savedCreds = cryptoHelper.decryptJson(cfg.credentials);
-    let testCreds = { ...savedCreds };
-    let testWebhookSecret = cryptoHelper.decryptText(cfg.webhookSecret);
+    const meta = getProviderMeta(cfg.providerName, cfg);
+    const testMode =
+      draftBody && draftBody.isTestMode !== undefined ? Boolean(draftBody.isTestMode) : Boolean(cfg.isTestMode);
+    cfg.isTestMode = testMode;
+    const modeName = testMode ? 'test' : 'live';
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
 
+    const savedCreds = cryptoHelper.decryptJson(slot.credentials);
+    const testCreds = { ...savedCreds };
+    let testWebhookSecret = cryptoHelper.decryptText(slot.webhookSecret);
+
+    let hasDraftCredOverrides = false;
     if (draftBody && typeof draftBody === 'object') {
-      if (draftBody.isTestMode !== undefined) cfg.isTestMode = Boolean(draftBody.isTestMode);
-      if (draftBody.credentials && typeof draftBody.credentials === 'object') {
-        Object.entries(draftBody.credentials).forEach(([k, v]) => {
-          const val = String(v == null ? '' : v).trim();
-          if (val) testCreds[k] = val;
-        });
+      const draftEnv =
+        draftBody.environments && draftBody.environments[modeName]
+          ? draftBody.environments[modeName]
+          : null;
+      const incomingCreds = (draftEnv && draftEnv.credentials) || draftBody.credentials;
+      if (incomingCreds && typeof incomingCreds === 'object') {
+        for (const f of meta.fields) {
+          if (!(f.key in incomingCreds)) continue;
+          const val = String(incomingCreds[f.key] == null ? '' : incomingCreds[f.key]).trim();
+          if (f.secret) {
+            // Blank secret in draft keeps saved secret for THAT mode only
+            if (val) {
+              testCreds[f.key] = val;
+              hasDraftCredOverrides = true;
+            }
+          } else {
+            // Non-secret field cleared in form must test as cleared (fixes false-positive bug!)
+            if (val !== String(savedCreds[f.key] || '').trim()) {
+              hasDraftCredOverrides = true;
+            }
+            testCreds[f.key] = val;
+          }
+        }
       }
-      if (typeof draftBody.webhookSecret === 'string' && draftBody.webhookSecret.trim()) {
-        testWebhookSecret = draftBody.webhookSecret.trim();
+      const incomingWh = (draftEnv && draftEnv.webhookSecret) || draftBody.webhookSecret;
+      if (typeof incomingWh === 'string' && incomingWh.trim()) {
+        testWebhookSecret = incomingWh.trim();
+        hasDraftCredOverrides = true;
       }
       if (draftBody.customMeta && typeof draftBody.customMeta === 'object') {
+        if (JSON.stringify(draftBody.customMeta) !== JSON.stringify(cfg.customMeta || {})) {
+          hasDraftCredOverrides = true;
+        }
         cfg.customMeta = { ...(cfg.customMeta || {}), ...draftBody.customMeta };
       }
+      if (draftBody.currency && SUPPORTED_CURRENCIES.includes(String(draftBody.currency).toUpperCase())) {
+        cfg.currency = String(draftBody.currency).toUpperCase();
+      }
+      if (draftBody.autoGenerateReceipt !== undefined) {
+        cfg.autoGenerateReceipt = Boolean(draftBody.autoGenerateReceipt);
+      }
+      if (draftBody.convenienceFeeBearer) cfg.convenienceFeeBearer = draftBody.convenienceFeeBearer;
+      if (draftBody.convenienceFeeType) cfg.convenienceFeeType = draftBody.convenienceFeeType;
+      if (draftBody.convenienceFeePercent !== undefined) cfg.convenienceFeePercent = Number(draftBody.convenienceFeePercent) || 0;
+      if (draftBody.convenienceFeeFlat !== undefined) cfg.convenienceFeeFlat = Number(draftBody.convenienceFeeFlat) || 0;
     }
 
     const adapter = createGatewayAdapter(cfg, testCreds, testWebhookSecret);
     const result = await adapter.testConnection();
     const testedAt = new Date().toISOString();
 
-    configs[idx] = {
-      ...configs[idx],
-      lastTestAt: testedAt,
-      lastTestOk: result.ok,
-      lastTestMessage: result.summary,
-    };
-    writeConfigs(configs);
+    // Persist test status ONLY when testing saved credentials (never let an unsaved mistyped draft mark a healthy gateway as Error)
+    if (!hasDraftCredOverrides) {
+      invalidateCache();
+      const latest = readConfigs().map((c) => normalizeGatewayRecord(c));
+      const li = latest.findIndex((c) => c.id === cfg.id);
+      if (li !== -1) {
+        const targetSlot = { ...(latest[li].modeConfigs[modeName] || emptyModeSlot()) };
+        targetSlot.lastTestAt = testedAt;
+        targetSlot.lastTestOk = result.ok;
+        targetSlot.lastTestMessage = result.summary;
+        latest[li].modeConfigs[modeName] = targetSlot;
+        if ((latest[li].isTestMode ? 'test' : 'live') === modeName) {
+          latest[li].lastTestAt = testedAt;
+          latest[li].lastTestOk = result.ok;
+          latest[li].lastTestMessage = result.summary;
+        }
+        writeConfigs(latest);
+      }
+    }
 
     return {
       ...result,
       testedAt,
       providerName: cfg.providerName,
       displayName: cfg.displayName,
-      mode: cfg.isTestMode ? 'test' : 'live',
+      mode: modeName,
+    };
+  }
+
+  /**
+   * Webhook Signature Verification Utility (Simulate signed test OR verify pasted custom payload + signature).
+   */
+  function testWebhookSignature(id, body = {}) {
+    const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
+    const cfg = configs.find((c) => c.id === id || c.providerName === id);
+    if (!cfg) return { error: 'Gateway not found.', status: 404 };
+    if (cfg.providerName === 'manual_upi' || cfg.isCustom) {
+      return { error: 'Manual UPI gateways do not use external webhooks.', status: 400 };
+    }
+
+    const modeName =
+      body.isTestMode !== undefined ? (body.isTestMode ? 'test' : 'live') : cfg.isTestMode ? 'test' : 'live';
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+    const creds = cryptoHelper.decryptJson(slot.credentials);
+    let whSecret = cryptoHelper.decryptText(slot.webhookSecret);
+
+    if (typeof body.draftWebhookSecret === 'string' && body.draftWebhookSecret.trim()) {
+      whSecret = body.draftWebhookSecret.trim();
+    }
+    if (body.draftSaltKey && typeof body.draftSaltKey === 'string' && body.draftSaltKey.trim()) {
+      creds.apiSecret = body.draftSaltKey.trim();
+    }
+    if (body.draftSaltIndex && typeof body.draftSaltIndex === 'string' && body.draftSaltIndex.trim()) {
+      creds.saltIndex = body.draftSaltIndex.trim();
+    }
+
+    const adapter = createGatewayAdapter({ ...cfg, isTestMode: modeName === 'test' }, creds, whSecret);
+    const meta = getProviderMeta(cfg.providerName, cfg);
+    const start = Date.now();
+
+    if (body.action === 'verify') {
+      const rawPayload = typeof body.rawPayload === 'string' ? body.rawPayload : '';
+      const signatureHeader = String(body.signatureHeader || '').trim();
+      const extraHeaders = {};
+      if (body.timestampHeader) extraHeaders['x-webhook-timestamp'] = String(body.timestampHeader).trim();
+      if (!rawPayload) return { error: 'Paste a raw webhook JSON payload to verify.', status: 400 };
+      const res = adapter.verifyWebhookSignature(rawPayload, signatureHeader, extraHeaders);
+      const effectiveOk = res.ok && res.reason !== 'No webhook secret configured';
+      return {
+        ok: effectiveOk,
+        mode: modeName,
+        action: 'verify',
+        providerName: cfg.providerName,
+        displayName: cfg.displayName,
+        headerName: meta.webhookSignatureHeader || 'x-webhook-signature',
+        reason:
+          res.reason === 'No webhook secret configured'
+            ? 'Webhook signing secret is not configured for this environment yet.'
+            : res.reason,
+        latencyMs: Date.now() - start,
+        testedAt: new Date().toISOString(),
+      };
+    }
+
+    // Default: simulate a properly signed test webhook end-to-end
+    const env = adapter.buildTestWebhookEnvelope();
+    if (env.error) {
+      return {
+        ok: false,
+        mode: modeName,
+        action: 'simulate',
+        providerName: cfg.providerName,
+        displayName: cfg.displayName,
+        headerName: meta.webhookSignatureHeader || 'x-webhook-signature',
+        reason: env.error,
+        latencyMs: Date.now() - start,
+        testedAt: new Date().toISOString(),
+      };
+    }
+    const verifyRes = adapter.verifyWebhookSignature(env.rawBody, env.signatureHeader, env.headers);
+    return {
+      ok: Boolean(verifyRes.ok),
+      mode: modeName,
+      action: 'simulate',
+      providerName: cfg.providerName,
+      displayName: cfg.displayName,
+      eventName: env.eventName,
+      headerName: env.headerName,
+      signaturePreview: `${env.signatureHeader.slice(0, 14)}…${env.signatureHeader.slice(-6)}`,
+      reason: verifyRes.reason,
+      latencyMs: Date.now() - start,
+      testedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Safe retry / re-verification for a logged payment or webhook error entry. */
+  async function retryErrorLog(errorId, baseUrl) {
+    const events = readHealthEvents();
+    const idx = events.findIndex((e) => e.id === errorId);
+    if (idx === -1) return { error: 'Error log entry not found.', status: 404 };
+
+    const target = events[idx];
+    const configs = readConfigs();
+    const gw = configs.find((c) => c.providerName === target.providerName);
+    if (!gw) return { error: `Gateway "${target.providerName}" not found.`, status: 404 };
+
+    let checkOk = false;
+    let detail = '';
+
+    if (target.kind === 'webhook') {
+      const whRes = testWebhookSignature(gw.id, { action: 'simulate' });
+      checkOk = Boolean(whRes.ok);
+      detail = whRes.reason || (checkOk ? 'Webhook signature verification passed.' : 'Webhook verification failed.');
+    } else {
+      const connRes = await testGatewayConnection(gw.id, null);
+      checkOk = Boolean(connRes.ok);
+      detail = connRes.summary || (checkOk ? 'Gateway connection healthy.' : 'Gateway check failed.');
+    }
+
+    const refreshed = readHealthEvents();
+    const rIdx = refreshed.findIndex((e) => e.id === errorId);
+    if (rIdx !== -1) {
+      refreshed[rIdx] = {
+        ...refreshed[rIdx],
+        retriedAt: new Date().toISOString(),
+        resolved: checkOk ? true : Boolean(refreshed[rIdx].resolved),
+      };
+      writeHealthEvents(refreshed);
+    }
+
+    return {
+      ok: checkOk,
+      gatewayName: gw.displayName,
+      kind: target.kind || 'checkout',
+      detail,
+      dashboard: getAdminDashboard(baseUrl),
     };
   }
 
@@ -1295,28 +2057,38 @@ function createGatewayEngine(dataDir) {
     }
 
     const tryOrder = async (cfg, usedFallback) => {
-      const creds = cryptoHelper.decryptJson(cfg.credentials);
-      const wh = cryptoHelper.decryptText(cfg.webhookSecret);
+      const modeName = cfg.isTestMode ? 'test' : 'live';
+      const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+      const creds = cryptoHelper.decryptJson(slot.credentials);
+      const wh = cryptoHelper.decryptText(slot.webhookSecret);
       const adapter = createGatewayAdapter(cfg, creds, wh);
       try {
         const res = await adapter.createOrder(txInput);
         recordTransactionEvent({
+          kind: 'checkout',
           providerName: cfg.providerName,
           status: 'success',
           amount: res.feeBreakdown.totalAmount,
           latencyMs: res.latencyMs,
           usedFallback,
           orderId: res.orderId,
+          applicationId: txInput.applicationId || '',
         });
         return { ...res, usedFallback };
       } catch (err) {
         recordTransactionEvent({
+          kind: 'checkout',
           providerName: cfg.providerName,
           status: 'failed',
           amount: Number(txInput.amount) || 0,
           latencyMs: 1200,
           usedFallback,
           orderId: txInput.orderId || '',
+          applicationId: txInput.applicationId || '',
+          errorCode: 'INITIATE_FAILED',
+          errorMessage: err.message || 'Gateway checkout initiation failed.',
+          actionableHint: `Check ${cfg.displayName} ${modeName === 'test' ? 'Sandbox' : 'Live'} credentials and run Test Connection.`,
+          retryable: true,
         });
         throw err;
       }
@@ -1338,27 +2110,36 @@ function createGatewayEngine(dataDir) {
     return await tryOrder(fallback, true);
   }
 
-  function verifyWebhook(providerName, rawBody, signatureHeader) {
+  function verifyWebhook(providerName, rawBody, signatureHeader, headers) {
     const configs = readConfigs();
     const cfg = configs.find((c) => c.providerName === providerName);
     if (!cfg) return { ok: false, status: 404, reason: 'Unknown gateway provider' };
-    const creds = cryptoHelper.decryptJson(cfg.credentials);
-    const wh = cryptoHelper.decryptText(cfg.webhookSecret);
+    const modeName = cfg.isTestMode ? 'test' : 'live';
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+    const creds = cryptoHelper.decryptJson(slot.credentials);
+    const wh = cryptoHelper.decryptText(slot.webhookSecret);
     const adapter = createGatewayAdapter(cfg, creds, wh);
-    return { ...adapter.verifyWebhookSignature(rawBody, signatureHeader), gateway: cfg };
+    return { ...adapter.verifyWebhookSignature(rawBody, signatureHeader, headers || {}), gateway: cfg };
   }
 
   function getPublicCheckoutMeta() {
     const configs = readConfigs();
     const active = configs.find((c) => c.isActive && isGatewayConfigured(c)) || null;
     const fallback = configs.find((c) => c.isFallback && !c.isActive && isGatewayConfigured(c)) || null;
-    if (!active) return { active: null, fallback: fallback ? { providerName: fallback.providerName, displayName: fallback.displayName } : null };
+    if (!active) {
+      return {
+        active: null,
+        fallback: fallback ? { providerName: fallback.providerName, displayName: fallback.displayName } : null,
+      };
+    }
     return {
       active: {
         providerName: active.providerName,
         displayName: active.displayName,
         isTestMode: Boolean(active.isTestMode),
         isCustom: Boolean(active.isCustom),
+        currency: active.currency || 'INR',
+        autoGenerateReceipt: active.autoGenerateReceipt !== false,
         convenienceFeeBearer: active.convenienceFeeBearer,
         convenienceFeeType: active.convenienceFeeType,
         convenienceFeePercent: Number(active.convenienceFeePercent || 0),
@@ -1377,9 +2158,12 @@ function createGatewayEngine(dataDir) {
     createCustomUpiGateway,
     deleteCustomGateway,
     testGatewayConnection,
+    testWebhookSignature,
+    retryErrorLog,
     initiatePayment,
     verifyWebhook,
     recordTransactionEvent,
+    recordWebhookEventReceived,
     getPublicCheckoutMeta,
     invalidateCache,
     calculateConvenienceFee,
@@ -1388,6 +2172,7 @@ function createGatewayEngine(dataDir) {
 
 module.exports = {
   GATEWAY_CATALOG,
+  SUPPORTED_CURRENCIES,
   createCryptoHelper,
   createGatewayEngine,
   calculateConvenienceFee,

@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
-  <meta name="description" content="Pay the Christ Mission School admission application fee of ₹150 securely via UPI, Card, Net Banking or Wallet." />
+  <meta name="description" content="Pay the Christ Mission School admission application fee securely via official school UPI QR or at the school office cash counter." />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -55,40 +55,12 @@
         </header>
 
         <div class="pay-methods" id="payMethods" role="tablist">
-          <button type="button" class="pay-method is-active" data-method="UPI" data-gateway-group="upi" role="tab" aria-selected="true">
-            <span class="pay-method__icon">
-              <svg width="22" height="22" viewBox="0 0 32 32" fill="none"><path d="M21.5 4l-9 24M19 14l-7 4 7 4" stroke="#0B1B3E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </span>
-            <span class="pay-method__label">UPI</span>
-            <span class="pay-method__hint">GPay · PhonePe · Paytm · BHIM</span>
-          </button>
-          <button type="button" class="pay-method" data-method="UPI QR" data-gateway-group="qr" role="tab" aria-selected="false">
+          <button type="button" class="pay-method is-active" data-method="UPI QR" data-gateway-group="qr" role="tab" aria-selected="true">
             <span class="pay-method__icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="1" stroke="#0B1B3E" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1" stroke="#0B1B3E" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1" stroke="#0B1B3E" stroke-width="1.8"/><path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M19 19h2v2" stroke="#0B1B3E" stroke-width="1.8" stroke-linecap="round"/></svg>
             </span>
             <span class="pay-method__label">Scan UPI QR</span>
-            <span class="pay-method__hint">Instant QR code payment</span>
-          </button>
-          <button type="button" class="pay-method" data-method="Card" data-gateway-group="razorpay" role="tab" aria-selected="false">
-            <span class="pay-method__icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="5" width="20" height="14" rx="2" stroke="#0B1B3E" stroke-width="1.8"/><path d="M2 10h20" stroke="#0B1B3E" stroke-width="1.8"/><path d="M6 15h4" stroke="#0B1B3E" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </span>
-            <span class="pay-method__label">Razorpay / Card</span>
-            <span class="pay-method__hint">Visa · MasterCard · RuPay</span>
-          </button>
-          <button type="button" class="pay-method" data-method="Net Banking" data-gateway-group="razorpay" role="tab" aria-selected="false">
-            <span class="pay-method__icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 21h18M4 21V10m4 11V10m4 11V10m4 11V10m4 11V10M2 9l10-6 10 6" stroke="#0B1B3E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </span>
-            <span class="pay-method__label">Net Banking</span>
-            <span class="pay-method__hint">All major Indian banks</span>
-          </button>
-          <button type="button" class="pay-method" data-method="Wallet" data-gateway-group="razorpay" role="tab" aria-selected="false">
-            <span class="pay-method__icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h14v4M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V11a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z" stroke="#0B1B3E" stroke-width="1.8" stroke-linejoin="round"/><circle cx="17" cy="14" r="1.2" fill="#0B1B3E"/></svg>
-            </span>
-            <span class="pay-method__label">Wallet</span>
-            <span class="pay-method__hint">Paytm · Mobikwik · Amazon Pay</span>
+            <span class="pay-method__hint">GPay · PhonePe · Paytm · BHIM</span>
           </button>
           <button type="button" class="pay-method" data-method="Manual Offline" data-gateway-group="manualOffline" role="tab" aria-selected="false">
             <span class="pay-method__icon">
@@ -99,118 +71,23 @@
           </button>
         </div>
 
-        <!-- UPI panel -->
-        <div class="pay-panel is-active" data-panel="UPI">
-          <p class="pay-panel__lead">Enter your UPI ID and we'll send a collect request to your UPI app.</p>
-          <div class="pay-field">
-            <label for="upi_id">UPI ID</label>
-            <input type="text" id="upi_id" placeholder="yourname@okhdfcbank / yourname@upi" />
-          </div>
-          <div class="pay-upi-apps" aria-hidden="true">
-            <span class="pay-upi-app pay-upi-app--gpay">G Pay</span>
-            <span class="pay-upi-app pay-upi-app--phonepe">PhonePe</span>
-            <span class="pay-upi-app pay-upi-app--paytm">Paytm</span>
-            <span class="pay-upi-app pay-upi-app--bhim">BHIM</span>
-          </div>
-        </div>
-
         <!-- UPI QR panel -->
-        <div class="pay-panel" data-panel="UPI QR">
-          <p class="pay-panel__lead">Scan this official Christ Mission School UPI QR code with any UPI app, then enter the 12-digit UTR / Reference number.</p>
+        <div class="pay-panel is-active" data-panel="UPI QR">
+          <p class="pay-panel__lead">Pay the fee to the official Christ Mission School UPI ID below, then enter the 12-digit UTR / Transaction number from your UPI app. The school office verifies every payment.</p>
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:14px;">
-            <div style="width:116px;height:116px;border-radius:10px;background:#fff;border:2px solid #1E3A5F;display:flex;align-items:center;justify-content:center;padding:8px;flex-shrink:0;">
-              <svg viewBox="0 0 100 100" width="96" height="96" aria-label="Christ Mission School UPI QR">
-                <rect x="4" y="4" width="26" height="26" fill="none" stroke="#1E3A5F" stroke-width="6"/>
-                <rect x="11" y="11" width="12" height="12" fill="#1E3A5F"/>
-                <rect x="70" y="4" width="26" height="26" fill="none" stroke="#1E3A5F" stroke-width="6"/>
-                <rect x="77" y="11" width="12" height="12" fill="#1E3A5F"/>
-                <rect x="4" y="70" width="26" height="26" fill="none" stroke="#1E3A5F" stroke-width="6"/>
-                <rect x="11" y="77" width="12" height="12" fill="#1E3A5F"/>
-                <rect x="38" y="8" width="8" height="8" fill="#1E3A5F"/>
-                <rect x="52" y="8" width="8" height="8" fill="#1E3A5F"/>
-                <rect x="38" y="22" width="16" height="8" fill="#1E3A5F"/>
-                <rect x="10" y="38" width="16" height="8" fill="#1E3A5F"/>
-                <rect x="38" y="38" width="24" height="24" rx="4" fill="#D4AF37"/>
-                <rect x="45" y="45" width="10" height="10" fill="#1E3A5F"/>
-                <rect x="72" y="38" width="10" height="18" fill="#1E3A5F"/>
-                <rect x="86" y="44" width="10" height="12" fill="#1E3A5F"/>
-                <rect x="10" y="54" width="20" height="8" fill="#1E3A5F"/>
-                <rect x="38" y="72" width="10" height="20" fill="#1E3A5F"/>
-                <rect x="54" y="72" width="16" height="8" fill="#1E3A5F"/>
-                <rect x="76" y="68" width="18" height="10" fill="#1E3A5F"/>
-                <rect x="56" y="86" width="36" height="8" fill="#1E3A5F"/>
-              </svg>
+            <div id="payQrBox" hidden style="width:132px;height:132px;border-radius:10px;background:#fff;border:2px solid #1E3A5F;display:flex;align-items:center;justify-content:center;padding:6px;flex-shrink:0;">
+              <img id="payQrImg" hidden alt="Christ Mission School official UPI QR code" style="width:100%;height:100%;object-fit:contain;" />
             </div>
             <div style="font-size:13px;color:#334155;line-height:1.55;">
               <div style="font-weight:700;color:#1E3A5F;">Christ Mission School, Purnea</div>
               <div>Official UPI ID: <strong id="schoolUpiDisplay" style="font-family:monospace;color:#0f172a;">cmsmirganj@sbi</strong></div>
-              <div style="font-size:12px;color:#64748b;margin-top:4px;">Supported on Google Pay, PhonePe, Paytm, BHIM &amp; all bank apps.</div>
+              <div style="font-size:12px;color:#64748b;margin-top:4px;">Pay this UPI ID from Google Pay, PhonePe, Paytm, BHIM or any bank app.</div>
+              <a id="payUpiAppLink" hidden href="#" class="pay-btn" style="display:inline-block;margin-top:8px;padding:8px 14px;font-size:12px;text-decoration:none;">Open UPI app to pay</a>
             </div>
           </div>
           <div class="pay-field">
-            <label for="qr_utr">UPI Transaction / UTR Reference (optional in demo)</label>
-            <input type="text" id="qr_utr" placeholder="e.g. 435198201122 (leave blank for instant confirmation)" />
-          </div>
-        </div>
-
-        <!-- Card panel -->
-        <div class="pay-panel" data-panel="Card">
-          <div class="pay-field">
-            <label for="card_name">Cardholder Name</label>
-            <input type="text" id="card_name" placeholder="Name as on card" autocomplete="cc-name" />
-          </div>
-          <div class="pay-field">
-            <label for="card_number">Card Number</label>
-            <input type="text" id="card_number" inputmode="numeric" maxlength="19" placeholder="1234 5678 9012 3456" autocomplete="cc-number" />
-          </div>
-          <div class="pay-grid-2">
-            <div class="pay-field">
-              <label for="card_exp">Expiry (MM/YY)</label>
-              <input type="text" id="card_exp" inputmode="numeric" maxlength="5" placeholder="MM/YY" autocomplete="cc-exp" />
-            </div>
-            <div class="pay-field">
-              <label for="card_cvv">CVV</label>
-              <input type="password" id="card_cvv" inputmode="numeric" maxlength="4" placeholder="•••" autocomplete="cc-csc" />
-            </div>
-          </div>
-        </div>
-
-        <!-- Net Banking panel -->
-        <div class="pay-panel" data-panel="Net Banking">
-          <div class="pay-field">
-            <label for="bank_select">Select Bank</label>
-            <select id="bank_select">
-              <option value="" disabled selected>Choose your bank</option>
-              <option>State Bank of India</option>
-              <option>HDFC Bank</option>
-              <option>ICICI Bank</option>
-              <option>Axis Bank</option>
-              <option>Punjab National Bank</option>
-              <option>Bank of Baroda</option>
-              <option>Canara Bank</option>
-              <option>Kotak Mahindra Bank</option>
-              <option>Other</option>
-            </select>
-          </div>
-          <p class="pay-panel__lead">You'll be redirected to your bank's secure portal to authorise the payment.</p>
-        </div>
-
-        <!-- Wallet panel -->
-        <div class="pay-panel" data-panel="Wallet">
-          <div class="pay-field">
-            <label for="wallet_select">Choose Wallet</label>
-            <select id="wallet_select">
-              <option value="" disabled selected>Select wallet</option>
-              <option>Paytm Wallet</option>
-              <option>Amazon Pay</option>
-              <option>Mobikwik</option>
-              <option>Freecharge</option>
-              <option>JioMoney</option>
-            </select>
-          </div>
-          <div class="pay-field">
-            <label for="wallet_mobile">Wallet Mobile No.</label>
-            <input type="tel" id="wallet_mobile" inputmode="tel" maxlength="10" placeholder="Registered mobile" />
+            <label for="qr_utr">UPI Transaction / UTR Number (required)</label>
+            <input type="text" id="qr_utr" inputmode="numeric" maxlength="30" placeholder="e.g. 435198201122" />
           </div>
         </div>
 
@@ -219,7 +96,7 @@
           <p class="pay-panel__lead">Pay at the Christ Mission School Cash Counter (Mon–Sat, 8:30 AM – 2:00 PM) and enter your counter receipt number below.</p>
           <div class="pay-field">
             <label for="offline_receipt">Office Receipt / Challan No.</label>
-            <input type="text" id="offline_receipt" placeholder="e.g. CMS-OFF-2026-014 (or type PAY-AT-CAMPUS)" />
+            <input type="text" id="offline_receipt" placeholder="e.g. CMS-OFF-2026-014" />
           </div>
         </div>
 
@@ -233,7 +110,7 @@
 
         <p class="pay-trust">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-          Your payment details are securely encrypted and never stored on our servers.
+          Only your payment reference number is recorded. Never share your UPI PIN or card details with anyone.
         </p>
       </section>
 
@@ -309,7 +186,7 @@
     </div>
 
     <!-- Processing overlay -->
-    <div class="pay-overlay" id="payProcessing" hidden>
+    <div class="pay-overlay" id="payProcessing" role="dialog" aria-modal="true" aria-label="Processing payment" hidden>
       <div class="pay-overlay__box">
         <div class="pay-spinner" aria-hidden="true"></div>
         <h3>Processing your payment…</h3>
@@ -318,7 +195,7 @@
     </div>
 
     <!-- Success modal -->
-    <div class="pay-overlay" id="paySuccess" hidden>
+    <div class="pay-overlay" id="paySuccess" role="dialog" aria-modal="true" aria-label="Payment receipt" hidden>
       <div class="pay-overlay__box pay-overlay__box--success">
         <div class="pay-success-icon" aria-hidden="true">
           <svg width="42" height="42" viewBox="0 0 24 24" fill="none">
@@ -326,11 +203,11 @@
             <path d="M7 12l3.5 3.5L17 9" stroke="#2E7D5A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
-        <h3>Payment Successful</h3>
-        <p id="paySuccessMsg">Your application has been received. A confirmation will be sent to your registered mobile number.</p>
+        <h3>Payment Details Received</h3>
+        <p id="paySuccessMsg">Your application and payment reference have been recorded. The school office will verify the payment and update your application status.</p>
         <dl class="pay-receipt">
           <div><dt>Transaction ID</dt><dd id="recRef">—</dd></div>
-          <div><dt>Amount Paid</dt><dd id="recAmountPaid">₹150.00</dd></div>
+          <div><dt>Amount</dt><dd id="recAmountPaid">₹150.00</dd></div>
           <div><dt>Payment Method</dt><dd id="recMethod">—</dd></div>
           <div><dt>Application ID</dt><dd id="recAppId">—</dd></div>
           <div><dt>Date &amp; Time</dt><dd id="recTime">—</dd></div>
@@ -346,7 +223,7 @@
   <footer class="pay-footer">
     <div class="container pay-footer__inner">
       <p>&copy; <span data-year>2026</span> Christ Mission School, Purnea, Bihar.</p>
-      <p><a href="admin-login.html">Admin Login</a></p>
+      <p><a href="/admin">Admin Portal</a></p>
     </div>
   </footer>
 

@@ -19,6 +19,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { sanitizeRichHtml, safeUrl } from '../lib/sanitize';
 import { NewsEditorModal } from '../components/news/NewsEditorModal';
 
 const CATEGORIES: Array<'ALL' | NewsCategory> = [
@@ -49,7 +50,7 @@ export function NewsManagerPage() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    // Media library is Super Admin only; Admission Admin simply gets no picker list.
+    // Media library is Super Admin only; Admin simply gets no picker list.
     Promise.all([newsApi.list(), isSuperAdmin ? mediaApi.list().catch(() => [] as MediaAsset[]) : Promise.resolve([] as MediaAsset[])])
       .then(([n, m]) => {
         setPosts(n);
@@ -394,7 +395,7 @@ export function NewsManagerPage() {
             </div>
             <div className="overflow-y-auto p-6 space-y-4">
               <img
-                src={previewPost.coverImage}
+                src={safeUrl(previewPost.coverImage) || '/assets/cms-students-hero.png'}
                 alt={previewPost.title}
                 className="h-56 w-full object-cover rounded-xl"
               />
@@ -409,7 +410,7 @@ export function NewsManagerPage() {
               <p className="text-sm font-medium text-slate-600">{previewPost.excerpt}</p>
               <div
                 className="cms-prose pt-2 border-t border-slate-100"
-                dangerouslySetInnerHTML={{ __html: previewPost.content }}
+                dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(previewPost.content) }}
               />
             </div>
           </div>

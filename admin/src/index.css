@@ -108,3 +108,49 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94A3B8;
 }
+
+/* ============================================================================
+ * CONFIRMED STUDENT PROFILE — CLEAN @media print STYLING
+ * Prints ONLY the student's complete admission profile when open.
+ * ========================================================================== */
+.cms-print-profile-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.cms-printing-profile > *:not(.cms-print-profile-root) {
+    display: none !important;
+  }
+
+  body.cms-printing-profile > .cms-print-profile-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .cms-print-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

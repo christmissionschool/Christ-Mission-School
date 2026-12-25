@@ -1,5 +1,8 @@
-import { Info, Mail, Phone, ShieldCheck, UserRound } from 'lucide-react';
+import React, { useState } from 'react';
+import { Info, KeyRound, Loader2, Mail, Phone, ShieldCheck, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { authApi } from '../services/api';
 import { AvatarUploader } from '../components/profile/AvatarUploader';
 import { UserAvatar } from '../components/ui/UserAvatar';
 
@@ -13,7 +16,7 @@ function formatDate(iso?: string | null) {
 export function ProfilePage() {
   const { user, isSuperAdmin } = useAuth();
   if (!user) return null;
-  const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admission Admin';
+  const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -75,6 +78,76 @@ export function ProfilePage() {
           <p className="mt-4 text-xs text-slate-500">To change your name, email or phone, please ask the Super Admin.</p>
         )}
       </section>
+
+      <ChangePasswordSection />
     </div>
+  );
+}
+
+/** Every staff member can change their own password; other computers signed in to the account are signed out. */
+function ChangePasswordSection() {
+  const { notify } = useToast();
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (next.trim().length < 8) return setError('New password must be at least 8 characters.');
+    if (next !== confirm) return setError('The two new passwords do not match.');
+    if (next === current) return setError('New password must be different from the current one.');
+    setSaving(true);
+    try {
+      const message = await authApi.changePassword(current, next.trim());
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      notify('Password changed', message, 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change the password.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const input =
+    'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15';
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <KeyRound className="h-4 w-4 text-slate-400" /> Change password
+      </h2>
+      <p className="mb-4 text-xs text-slate-500">
+        At least 8 characters. Any other computer signed in to your account will be signed out.
+      </p>
+      <form onSubmit={handleSubmit} className="grid gap-3 sm:grid-cols-3" data-testid="change-password-form">
+        <label className="text-xs font-medium text-slate-600">
+          Current password
+          <input type="password" autoComplete="current-password" required value={current}
+            onChange={(e) => setCurrent(e.target.value)} className={`${input} mt-1`} />
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          New password
+          <input type="password" autoComplete="new-password" required minLength={8} value={next}
+            onChange={(e) => setNext(e.target.value)} className={`${input} mt-1`} />
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          Confirm new password
+          <input type="password" autoComplete="new-password" required minLength={8} value={confirm}
+            onChange={(e) => setConfirm(e.target.value)} className={`${input} mt-1`} />
+        </label>
+        {error && <p className="sm:col-span-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700" role="alert">{error}</p>}
+        <div className="sm:col-span-3">
+          <button type="submit" disabled={saving}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-bold text-white hover:bg-[#142845] disabled:opacity-60">
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Change password
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

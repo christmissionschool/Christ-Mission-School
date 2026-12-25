@@ -13,7 +13,7 @@ import {
 import type { AdmissionFormField, AdmissionFormSession } from '../../types';
 import { PassportPhotoUploader } from './PassportPhotoUploader';
 
-function evaluateCondition(field: AdmissionFormField, values: Record<string, string>): boolean {
+export function evaluateCondition(field: AdmissionFormField, values: Record<string, string>): boolean {
   if (!field.visible) return false;
   if (!field.condition || !field.condition.enabled) return true;
   const targetVal = String(values[field.condition.dependsOnFieldKey] || '');

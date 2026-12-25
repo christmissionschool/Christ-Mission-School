@@ -7,6 +7,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { str, isEmail, digits } = require('./security');
+const {
+  AUDIT_LOG_RETENTION_MONTHS,
+  getAuditLogCutoff,
+  isAuditLogEligibleForCleanup,
+} = require('./retention');
 
 /* ---------------------------------------------------------------- permissions */
 
@@ -65,15 +70,25 @@ function createAuditLog(dataDir) {
     }
     return cache;
   }
-  function persist() {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cache, null, 2));
-    fs.renameSync(tmp, file);
+  function persist(nextList) {
+    const dataToSave = Array.isArray(nextList) ? nextList : cache;
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(dataToSave, null, 2));
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
   }
 
-  /** Append-only. There is deliberately no update or delete API. */
-  function record(req, { action, module: mod, target, before, after, details }) {
-    const actor = req && req.adminAccount;
+  /** Record an audit log entry. Recent entries (<6 months) are strictly immutable. */
+  function record(req, { actor: explicitActor, action, module: mod, target, before, after, details }) {
+    const actor = explicitActor || (req && req.adminAccount);
     const entry = {
       id: `log-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       at: new Date().toISOString(),
@@ -99,8 +114,14 @@ function createAuditLog(dataDir) {
     return entry;
   }
 
-  function query({ q, module: mod, actor, from, to, limit }) {
-    let rows = load();
+  function query({ q, module: mod, actor, from, to, limit, eligibleOnly, now = new Date() }) {
+    const all = load();
+    const cutoff = getAuditLogCutoff(now);
+    const eligibleCount = all.filter((r) => isAuditLogEligibleForCleanup(r, now)).length;
+    let rows = all;
+    if (eligibleOnly === true || eligibleOnly === '1' || eligibleOnly === 'true') {
+      rows = rows.filter((r) => isAuditLogEligibleForCleanup(r, now));
+    }
     if (mod) rows = rows.filter((r) => r.module === mod);
     if (actor) rows = rows.filter((r) => r.actorId === actor);
     if (from) rows = rows.filter((r) => r.at >= from);
@@ -108,15 +129,81 @@ function createAuditLog(dataDir) {
     if (q) {
       const needle = String(q).toLowerCase();
       rows = rows.filter((r) =>
-        [r.action, r.module, r.target, r.details, r.actorName].some((v) => String(v || '').toLowerCase().includes(needle))
+        [r.action, r.module, r.target, r.details, r.actorName].some((v) =>
+          String(v || '').toLowerCase().includes(needle)
+        )
       );
     }
     const total = rows.length;
     const cap = Math.max(1, Math.min(Number(limit) || 500, 5000));
-    return { total, rows: rows.slice(0, cap) };
+    return {
+      total,
+      rows: rows.slice(0, cap),
+      eligibleCount,
+      retentionMonths: AUDIT_LOG_RETENTION_MONTHS,
+      cutoffDate: cutoff.toISOString(),
+    };
   }
 
-  return { record, query };
+  /**
+   * Permanently deletes ONLY audit logs strictly older than 6 months.
+   * When `ids` is provided, rejects the entire request if any selected record is within the 6-month window.
+   */
+  function purgeEligible({ ids, now = new Date() } = {}) {
+    const list = load();
+    const cutoff = getAuditLogCutoff(now);
+
+    if (Array.isArray(ids)) {
+      const uniqueIds = Array.from(new Set(ids.map((x) => String(x || '').trim()).filter(Boolean)));
+      if (uniqueIds.length === 0) {
+        return { error: 'Select at least one eligible audit log to delete.', status: 400 };
+      }
+      const idSet = new Set(uniqueIds);
+      const matched = list.filter((r) => idSet.has(r.id));
+      const protectedRows = matched.filter((r) => !isAuditLogEligibleForCleanup(r, now));
+      if (protectedRows.length > 0) {
+        return {
+          error: 'Only audit logs older than 6 months can be deleted.',
+          status: 403,
+          blockedIds: protectedRows.map((r) => r.id),
+        };
+      }
+      const deletedIds = matched.map((r) => r.id);
+      if (deletedIds.length > 0) {
+        const delSet = new Set(deletedIds);
+        const nextCache = list.filter((r) => !delSet.has(r.id));
+        persist(nextCache);
+        cache = nextCache;
+      }
+      const remaining = load();
+      return {
+        deletedCount: deletedIds.length,
+        deletedIds,
+        remainingTotal: remaining.length,
+        eligibleCount: remaining.filter((r) => isAuditLogEligibleForCleanup(r, now)).length,
+        cutoffDate: cutoff.toISOString(),
+      };
+    }
+
+    const expired = list.filter((r) => isAuditLogEligibleForCleanup(r, now));
+    const deletedIds = expired.map((r) => r.id);
+    if (deletedIds.length > 0) {
+      const delSet = new Set(deletedIds);
+      const nextCache = list.filter((r) => !delSet.has(r.id));
+      persist(nextCache);
+      cache = nextCache;
+    }
+    const remaining = load();
+    return {
+      deletedCount: deletedIds.length,
+      deletedIds,
+      remainingTotal: remaining.length,
+      eligibleCount: 0,
+      cutoffDate: cutoff.toISOString(),
+    };
+  }
+
+  return { record, query, purgeEligible };
 }
 
 /* ------------------------------------------------------------------- settings */
@@ -170,9 +257,18 @@ function createSettingsStore(dataDir) {
     }
   }
   function save(next) {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
-    fs.renameSync(tmp, file);
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
   }
   return { get, save };
 }
@@ -256,11 +352,16 @@ img{width:88px;height:88px;border-radius:50%}a{color:#d4a24c}</style></head><bod
 function maintenanceGate(settingsStore, resolveUser) {
   return (req, res, next) => {
     if (req.method !== 'GET') return next();
-    const p = req.path;
+    let decoded = req.path || '/';
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      /* keep raw path */
+    }
+    const p = decoded.replace(/\/+/g, '/').toLowerCase();
     if (p.startsWith('/api') || p.startsWith('/admin') || p.startsWith('/uploads') || p.startsWith('/assets')) return next();
     const isPage = p === '/' || p.endsWith('.html') || p === '/admission-status' || !path.extname(p);
     if (!isPage) return next();
-    if (p === '/admin-login.html') return next();
     const s = settingsStore.get();
     if (!s.maintenance.enabled) return next();
     if (resolveUser(req)) return next();

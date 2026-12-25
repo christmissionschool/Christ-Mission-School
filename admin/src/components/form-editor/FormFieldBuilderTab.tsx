@@ -150,15 +150,15 @@ function SortableFieldCard({
           <div className="flex items-center gap-1.5 flex-wrap">
             <p className="text-xs font-semibold text-slate-900 truncate">{field.label}</p>
             {field.required && (
-              <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10px] font-bold text-rose-600">
+              <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600">
                 Required
               </span>
             )}
-            <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-medium text-slate-500">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
               {field.width === 'full' ? 'Full Width' : 'Half Width'}
             </span>
             {field.condition?.enabled && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700">
+              <span className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                 <GitBranch className="h-2.5 w-2.5" /> Conditional
               </span>
             )}

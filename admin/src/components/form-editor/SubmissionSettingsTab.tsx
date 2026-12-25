@@ -76,7 +76,7 @@ export function SubmissionSettingsTab({
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Dynamically control whether the public Admission Form requires an online application fee or submits directly for free.
-              Admission Admins can view payment badges on applications but cannot modify this setting.
+              Admins can view payment badges on applications but cannot modify this setting.
             </p>
           </div>
 

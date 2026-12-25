@@ -4,13 +4,13 @@ import type {
   AdminUser,
   Admission,
   AdmissionFormConfigStore,
+  AdmissionEntryPayload,
   AdmissionFormSession,
   AuditRecord,
   CareerApplication,
   CareerStatus,
   CustomUpiCreatePayload,
   GatewayTestResult,
-  GatewayView,
   LedgerStatus,
   LifeItem,
   MediaAsset,
@@ -29,6 +29,7 @@ import type {
   SeatSummaryRow,
   SiteSettings,
   SocialLinkConfig,
+  WebhookTestResult,
 } from '../types';
 import {
   SEED_ADMISSION_FORM_CONFIG,
@@ -39,8 +40,16 @@ import {
   SEED_SOCIAL,
   createSeedAdmissionSession,
 } from '../data/seedData';
+import {
+  getAuditLogCutoff,
+  getEnrollmentCutoff,
+  isConfirmedEnrollmentOlderThanRetention,
+  isConfirmedOrApprovedStatus,
+} from '../lib/confirmedStatus';
 
-const TOKEN_KEY = 'cms_admin_bearer_token';
+const IS_DEMO_MODE =
+  Boolean(import.meta.env.DEV) && String(import.meta.env.VITE_DEMO_MODE || '') === 'true';
+
 const FALLBACK_KEYS = {
   admissions: 'cms_admin_fallback_admissions',
   pages: 'cms_admin_fallback_pages',
@@ -54,7 +63,7 @@ const FALLBACK_KEYS = {
 const SEED_USERS_FALLBACK: AdminUser[] = [
   {
     id: 'usr-super-1',
-    username: 'admin',
+    username: 'superadmin',
     email: 'admin@christmissionschool.com',
     fullName: 'Rev. Thomas Mathew',
     displayName: 'Rev. Thomas Mathew',
@@ -64,33 +73,40 @@ const SEED_USERS_FALLBACK: AdminUser[] = [
     lastLoginAt: '2026-12-16T08:00:00.000Z',
     createdAt: '2026-11-01T08:00:00.000Z',
   },
-  {
-    id: 'usr-adm-1',
-    username: 'admissions',
-    email: 'admissions@christmissionschool.com',
-    fullName: 'Mrs. Rebecca Joseph',
-    displayName: 'Mrs. Rebecca Joseph',
-    phone: '+91 87893 82907',
-    role: 'admission_admin',
-    status: 'Active',
-    lastLoginAt: '2026-12-16T11:45:00.000Z',
-    createdAt: '2026-11-15T09:30:00.000Z',
-  },
 ];
 
-function getToken(): string | null {
-  return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
+/** Clean up any legacy bearer token that may remain in web storage from earlier versions. */
+function clearLegacyStoredTokens() {
+  try {
+    sessionStorage.removeItem('cms_admin_bearer_token');
+    localStorage.removeItem('cms_admin_bearer_token');
+  } catch {
+    /* ignore */
+  }
 }
 
-export function setAuthToken(token: string | null) {
-  if (token) {
-    sessionStorage.setItem(TOKEN_KEY, token);
-    sessionStorage.setItem('cms_admin_auth', '1');
-  } else {
-    sessionStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem('cms_admin_auth');
+export function setAuthToken(_token: string | null) {
+  clearLegacyStoredTokens();
+}
+
+function rememberUser(user: AdminUser) {
+  clearLegacyStoredTokens();
+  sessionStorage.setItem('cms_admin_auth', '1');
+  sessionStorage.setItem('cms_admin_role', user.role);
+  sessionStorage.setItem('cms_admin_user', user.username);
+  try {
+    sessionStorage.setItem('cms_admin_user_json', JSON.stringify(user));
+  } catch {
+    // storage full: not critical
   }
+}
+
+function forgetLocalSession() {
+  clearLegacyStoredTokens();
+  sessionStorage.removeItem('cms_admin_auth');
+  sessionStorage.removeItem('cms_admin_role');
+  sessionStorage.removeItem('cms_admin_user');
+  sessionStorage.removeItem('cms_admin_user_json');
 }
 
 function readLocal<T>(key: string, fallback: T): T {
@@ -112,14 +128,11 @@ function writeLocal<T>(key: string, value: T): T {
 }
 
 async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const token = getToken();
   const headers = new Headers(init.headers || {});
   if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
+  // Browser sessions authenticate exclusively via HttpOnly cookie (`credentials: 'include'`)
   const res = await fetch(url, { ...init, headers, credentials: 'include' });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
@@ -131,9 +144,28 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
     }
     const err = new Error(message) as Error & { status?: number };
     err.status = res.status;
+    const isAuthCall = /\/api\/admin\/(login|logout|session)\b/.test(url);
+    if (!isAuthCall && typeof window !== 'undefined') {
+      if (res.status === 401) window.dispatchEvent(new CustomEvent('cms:session-expired', { detail: message }));
+      else if (res.status === 403) window.dispatchEvent(new CustomEvent('cms:session-refresh'));
+    }
     throw err;
   }
   return (await res.json()) as T;
+}
+
+/**
+ * In production, NEVER silently mask server outages or write fake mutations to localStorage.
+ * Offline demo fallbacks are strictly opt-in via DEV + VITE_DEMO_MODE=true.
+ */
+function offlineOnly(err: unknown): void {
+  if (!IS_DEMO_MODE) {
+    throw err;
+  }
+  const status = (err as { status?: number } | null)?.status;
+  if (typeof status === 'number' && status !== 502 && status !== 503 && status !== 504) {
+    throw err;
+  }
 }
 
 /**
@@ -230,33 +262,19 @@ function readLegacyBrowserAdmissions(): Admission[] {
 export const authApi = {
   async login(username: string, password: string): Promise<AdminUser> {
     try {
-      const res = await apiFetch<{ success: boolean; token: string; user: AdminUser }>(
+      const res = await apiFetch<{ success: boolean; user: AdminUser }>(
         '/api/admin/login',
         {
           method: 'POST',
           body: JSON.stringify({ username, password }),
         }
       );
-      setAuthToken(res.token);
-      sessionStorage.setItem('cms_admin_role', res.user.role);
-      sessionStorage.setItem('cms_admin_user', res.user.username);
+      rememberUser(res.user);
       return res.user;
     } catch (err) {
       const status = (err as Error & { status?: number }).status;
-      if (status === 400 || status === 401 || status === 403) throw err;
-      // Offline / static fallback validation
-      const id = username.trim().toLowerCase();
-      if ((id === 'admin' || id === 'admin@christmissionschool.com') && password.trim() === 'cms@2026') {
-        setAuthToken('local-demo-super');
-        sessionStorage.setItem('cms_admin_role', 'super_admin');
-        return SEED_USERS_FALLBACK[0];
-      }
-      if ((id === 'admissions' || id === 'admissions@christmissionschool.com') && password.trim() === 'admit@2026') {
-        setAuthToken('local-demo-admissions');
-        sessionStorage.setItem('cms_admin_role', 'admission_admin');
-        return SEED_USERS_FALLBACK[1];
-      }
-      throw new Error('Invalid username/email or password.');
+      if (typeof status === 'number') throw err;
+      throw new Error('Cannot reach the school server. Please check your connection and try again.');
     }
   },
 
@@ -266,9 +284,20 @@ export const authApi = {
     } catch {
       // ignore network error
     }
-    setAuthToken(null);
-    sessionStorage.removeItem('cms_admin_role');
-    sessionStorage.removeItem('cms_admin_user');
+    forgetLocalSession();
+  },
+
+  /** Clear this tab's sign-in without calling the server (the server already ended the session). */
+  clearLocalSession(): void {
+    forgetLocalSession();
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<string> {
+    const res = await apiFetch<{ success: boolean; message: string }>('/api/admin/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    return res.message;
   },
 
   async getSession(): Promise<AdminUser | null> {
@@ -277,15 +306,13 @@ export const authApi = {
         '/api/admin/session'
       );
       if (res.authenticated && res.user) {
-        sessionStorage.setItem('cms_admin_role', res.user.role);
+        rememberUser(res.user);
         return res.user;
       }
+      forgetLocalSession();
       return null;
     } catch {
-      if (getToken() || sessionStorage.getItem('cms_admin_auth') === '1') {
-        const storedRole = sessionStorage.getItem('cms_admin_role');
-        return storedRole === 'admission_admin' ? SEED_USERS_FALLBACK[1] : SEED_USERS_FALLBACK[0];
-      }
+      // Never trust spoofable sessionStorage when the server cannot verify the HttpOnly session cookie
       return null;
     }
   },
@@ -301,8 +328,7 @@ export const usersApi = {
       const res = await apiFetch<{ data: AdminUser[] }>('/api/admin/users');
       return res.data;
     } catch (err) {
-      const status = (err as Error & { status?: number }).status;
-      if (status === 401 || status === 403) throw err;
+      offlineOnly(err);
       return readLocal<AdminUser[]>(FALLBACK_KEYS.users, SEED_USERS_FALLBACK);
     }
   },
@@ -402,13 +428,49 @@ export const usersApi = {
  * MODULE 1: ADMISSIONS API
  * ========================================================================== */
 
+/** Office Admission Entry: the live form schema, receipt numbers and saving a walk-in admission. */
+export const admissionEntryApi = {
+  async activeForm(): Promise<{ session: AdmissionFormSession; effectiveWindowStatus: string }> {
+    const res = await apiFetch<{ session: AdmissionFormSession; effectiveWindowStatus: string }>('/api/public/admission-form');
+    return res;
+  },
+  async nextReceipt(): Promise<string> {
+    const res = await apiFetch<{ data: { receiptNumber: string } }>('/api/admin/admissions/next-receipt');
+    return res.data.receiptNumber;
+  },
+  async submit(payload: AdmissionEntryPayload): Promise<Admission> {
+    const res = await apiFetch<{ data: Admission }>('/api/admin/admissions/entry', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+};
+
 export const admissionsApi = {
+  async dueCount(): Promise<number> {
+    try {
+      const res = await apiFetch<{ data: { dueCount: number } }>('/api/admin/admissions/due-count');
+      return Number(res.data?.dueCount || 0);
+    } catch {
+      return 0;
+    }
+  },
+
+  async recordExportAudit(format: 'csv' | 'excel', count: number): Promise<void> {
+    await apiFetch('/api/admin/admissions/export-audit', {
+      method: 'POST',
+      body: JSON.stringify({ format, count }),
+    });
+  },
+
   async list(): Promise<Admission[]> {
     let remote: Admission[] = [];
     try {
       const res = await apiFetch<{ data: Admission[] }>('/api/admin/admissions');
       remote = res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       remote = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
     }
     const legacy = readLegacyBrowserAdmissions();
@@ -419,6 +481,126 @@ export const admissionsApi = {
     );
   },
 
+  async listConfirmed(): Promise<Admission[]> {
+    let remote: Admission[] = [];
+    try {
+      const res = await apiFetch<{ data: Admission[] }>('/api/admin/admissions/confirmed');
+      remote = res.data;
+    } catch (err) {
+      offlineOnly(err);
+      remote = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS).filter((a) =>
+        isConfirmedOrApprovedStatus(a.status)
+      );
+    }
+    const legacy = readLegacyBrowserAdmissions().filter((a) =>
+      isConfirmedOrApprovedStatus(a.status)
+    );
+    const seen = new Set(remote.map((a) => a.id));
+    const merged = [...legacy.filter((l) => !seen.has(l.id)), ...remote].filter((a) =>
+      isConfirmedOrApprovedStatus(a.status)
+    );
+    return merged.sort(
+      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+    );
+  },
+
+  async getConfirmedById(id: string): Promise<Admission | null> {
+    try {
+      const res = await apiFetch<{ data: Admission }>(
+        `/api/admin/admissions/confirmed/${encodeURIComponent(id)}`
+      );
+      return isConfirmedOrApprovedStatus(res.data?.status) ? res.data : null;
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 404) {
+        // Also check legacy browser submissions in case it only exists locally
+        const legacyMatch = readLegacyBrowserAdmissions().find(
+          (a) => a.id === id && isConfirmedOrApprovedStatus(a.status)
+        );
+        return legacyMatch || null;
+      }
+      offlineOnly(err);
+      const list = await admissionsApi.listConfirmed();
+      return list.find((a) => a.id === id) || null;
+    }
+  },
+
+  async cleanupConfirmed(
+    payload: { mode: 'all_eligible' } | { mode: 'selected'; ids: string[] }
+  ): Promise<{
+    deletedCount: number;
+    deletedIds: string[];
+    remainingConfirmedCount: number;
+    eligibleCount: number;
+    cutoffDate: string;
+  }> {
+    try {
+      const res = await apiFetch<{
+        data: {
+          deletedCount: number;
+          deletedIds: string[];
+          remainingConfirmedCount: number;
+          eligibleCount: number;
+          cutoffDate: string;
+        };
+      }>('/api/admin/admissions/confirmed/cleanup', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      // Mirror cleanup in legacy browser localStorage if any deleted IDs existed there
+      if (res.data.deletedIds.length > 0) {
+        try {
+          const raw = localStorage.getItem('cms_submissions_v1');
+          if (raw) {
+            const delSet = new Set(res.data.deletedIds);
+            const parsed = JSON.parse(raw) as Array<{ id: string }>;
+            localStorage.setItem(
+              'cms_submissions_v1',
+              JSON.stringify(parsed.filter((x) => !delSet.has(x.id)))
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return res.data;
+    } catch (err) {
+      offlineOnly(err);
+      const now = new Date();
+      const list = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
+      let toDelete: Admission[] = [];
+      if (payload.mode === 'selected') {
+        const idSet = new Set(payload.ids);
+        const matched = list.filter((a) => idSet.has(a.id));
+        const blocked = matched.filter((a) => !isConfirmedEnrollmentOlderThanRetention(a, now));
+        if (blocked.length > 0) {
+          const forbidden = new Error(
+            'Only confirmed enrollments older than 1 year can be deleted via retention cleanup.'
+          ) as Error & { status?: number };
+          forbidden.status = 403;
+          throw forbidden;
+        }
+        toDelete = matched;
+      } else {
+        toDelete = list.filter((a) => isConfirmedEnrollmentOlderThanRetention(a, now));
+      }
+      const deletedIds = toDelete.map((a) => a.id);
+      const delSet = new Set(deletedIds);
+      const kept = list.filter((a) => !delSet.has(a.id));
+      writeLocal(FALLBACK_KEYS.admissions, kept);
+      const remainingConfirmed = kept.filter((a) => isConfirmedOrApprovedStatus(a.status));
+      return {
+        deletedCount: deletedIds.length,
+        deletedIds,
+        remainingConfirmedCount: remainingConfirmed.length,
+        eligibleCount: remainingConfirmed.filter((a) =>
+          isConfirmedEnrollmentOlderThanRetention(a, now)
+        ).length,
+        cutoffDate: getEnrollmentCutoff(now).toISOString(),
+      };
+    }
+  },
+
   async create(payload: Partial<Admission>): Promise<Admission> {
     try {
       const res = await apiFetch<{ data: Admission }>('/api/admin/admissions', {
@@ -426,7 +608,8 @@ export const admissionsApi = {
         body: JSON.stringify(payload),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
       const created = {
         ...SEED_ADMISSIONS[0],
@@ -446,7 +629,8 @@ export const admissionsApi = {
         body: JSON.stringify(patch),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
       const next = list.map((item) => (item.id === id ? { ...item, ...patch } : item));
       writeLocal(FALLBACK_KEYS.admissions, next);
@@ -457,8 +641,17 @@ export const admissionsApi = {
   async remove(id: string): Promise<void> {
     try {
       await apiFetch(`/api/admin/admissions/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
+      const target = list.find((item) => item.id === id);
+      if (target && isConfirmedOrApprovedStatus(target.status)) {
+        const forbidden = new Error(
+          'Confirmed or approved enrollments cannot be deleted.'
+        ) as Error & { status?: number };
+        forbidden.status = 403;
+        throw forbidden;
+      }
       writeLocal(
         FALLBACK_KEYS.admissions,
         list.filter((item) => item.id !== id)
@@ -497,7 +690,8 @@ export const admissionsApi = {
         body: JSON.stringify({ ids, status }),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<Admission[]>(FALLBACK_KEYS.admissions, SEED_ADMISSIONS);
       const idSet = new Set(ids);
       const next = list.map((item) => (idSet.has(item.id) ? { ...item, status } : item));
@@ -509,7 +703,8 @@ export const admissionsApi = {
     try {
       const res = await apiFetch<{ data: SeatSummaryRow[] }>('/api/admin/admissions/seats');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const [list, summary] = await Promise.all([
         admissionsApi.list(),
         admissionFormApi.getActiveSummary(),
@@ -543,7 +738,8 @@ export const pagesApi = {
     try {
       const res = await apiFetch<{ data: Record<PageSlug, PageDocument> }>('/api/admin/pages');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return readLocal<Record<PageSlug, PageDocument>>(FALLBACK_KEYS.pages, SEED_PAGES);
     }
   },
@@ -555,7 +751,8 @@ export const pagesApi = {
         body: JSON.stringify({ ...doc, status: 'Draft' }),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const all = readLocal<Record<PageSlug, PageDocument>>(FALLBACK_KEYS.pages, SEED_PAGES);
       const updated: PageDocument = {
         ...all[slug],
@@ -577,7 +774,8 @@ export const pagesApi = {
         body: JSON.stringify(doc),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const all = readLocal<Record<PageSlug, PageDocument>>(FALLBACK_KEYS.pages, SEED_PAGES);
       const now = new Date().toISOString();
       const updated: PageDocument = {
@@ -628,7 +826,8 @@ export const mediaApi = {
     try {
       const res = await apiFetch<{ data: MediaAsset[] }>('/api/admin/media');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const media = readLocal<MediaAsset[]>(FALLBACK_KEYS.media, SEED_MEDIA);
       const pages = readLocal<Record<PageSlug, PageDocument>>(FALLBACK_KEYS.pages, SEED_PAGES);
       const news = readLocal<NewsPost[]>(FALLBACK_KEYS.news, SEED_NEWS);
@@ -652,8 +851,6 @@ export const mediaApi = {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/admin/media/upload', true);
       xhr.withCredentials = true;
-      const token = getToken();
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable) {
@@ -671,41 +868,23 @@ export const mediaApi = {
             reject(new Error('Invalid upload response.'));
           }
         } else {
+          let message = `Upload failed (${xhr.status}).`;
           try {
             const parsed = JSON.parse(xhr.responseText) as { message?: string };
-            reject(new Error(parsed.message || 'Upload failed.'));
+            if (parsed.message) message = parsed.message;
           } catch {
-            reject(new Error(`Upload failed (${xhr.status}).`));
+            /* ignore */
           }
+          if (typeof window !== 'undefined') {
+            if (xhr.status === 401) window.dispatchEvent(new CustomEvent('cms:session-expired', { detail: message }));
+            else if (xhr.status === 403) window.dispatchEvent(new CustomEvent('cms:session-refresh'));
+          }
+          reject(new Error(message));
         }
       };
 
       xhr.onerror = () => {
-        // Fallback: create local object URLs if backend unavailable
-        const created: MediaAsset[] = files.map((file, idx) => {
-          const objectUrl = URL.createObjectURL(file);
-          const isVideo = file.type.startsWith('video/');
-          return {
-            id: `med-local-${Date.now()}-${idx}`,
-            title: files.length === 1 && meta.title ? meta.title : file.name.replace(/\.[^.]+$/, ''),
-            altText: meta.altText || file.name,
-            caption: '',
-            type: isVideo ? 'video' : 'image',
-            source: 'local',
-            url: objectUrl,
-            thumbnailUrl: isVideo ? '/assets/homepage-hero-school.png' : objectUrl,
-            mimeType: file.type,
-            size: file.size,
-            category: meta.category,
-            showOnWebsite: meta.showOnWebsite,
-            uploadedAt: new Date().toISOString(),
-            usedIn: [],
-          };
-        });
-        onProgress(100);
-        const existing = readLocal<MediaAsset[]>(FALLBACK_KEYS.media, SEED_MEDIA);
-        writeLocal(FALLBACK_KEYS.media, [...created, ...existing]);
-        resolve(created);
+        reject(new Error('Network error while uploading media. Please check your connection and try again.'));
       };
 
       xhr.send(formData);
@@ -729,7 +908,8 @@ export const mediaApi = {
         body: JSON.stringify(payload),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const created: MediaAsset = {
         id: `med-${Date.now()}`,
         ...payload,
@@ -752,7 +932,8 @@ export const mediaApi = {
         body: JSON.stringify(patch),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<MediaAsset[]>(FALLBACK_KEYS.media, SEED_MEDIA);
       const next = list.map((m) => (m.id === id ? { ...m, ...patch } : m));
       writeLocal(FALLBACK_KEYS.media, next);
@@ -763,7 +944,8 @@ export const mediaApi = {
   async remove(id: string): Promise<void> {
     try {
       await apiFetch(`/api/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<MediaAsset[]>(FALLBACK_KEYS.media, SEED_MEDIA);
       writeLocal(
         FALLBACK_KEYS.media,
@@ -778,7 +960,8 @@ export const mediaApi = {
         method: 'POST',
         body: JSON.stringify({ ids }),
       });
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const idSet = new Set(ids);
       const list = readLocal<MediaAsset[]>(FALLBACK_KEYS.media, SEED_MEDIA);
       writeLocal(
@@ -798,7 +981,8 @@ export const newsApi = {
     try {
       const res = await apiFetch<{ data: NewsPost[] }>('/api/admin/news');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return readLocal<NewsPost[]>(FALLBACK_KEYS.news, SEED_NEWS);
     }
   },
@@ -810,7 +994,8 @@ export const newsApi = {
         body: JSON.stringify(payload),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const created: NewsPost = {
         ...payload,
         id: `news-${Date.now()}`,
@@ -829,7 +1014,8 @@ export const newsApi = {
         body: JSON.stringify(patch),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<NewsPost[]>(FALLBACK_KEYS.news, SEED_NEWS);
       const next = list.map((n) =>
         n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n
@@ -842,7 +1028,8 @@ export const newsApi = {
   async remove(id: string): Promise<void> {
     try {
       await apiFetch(`/api/admin/news/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const list = readLocal<NewsPost[]>(FALLBACK_KEYS.news, SEED_NEWS);
       writeLocal(
         FALLBACK_KEYS.news,
@@ -861,7 +1048,8 @@ export const socialApi = {
     try {
       const res = await apiFetch<{ data: SocialLinkConfig }>('/api/admin/social-links');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return readLocal<SocialLinkConfig>(FALLBACK_KEYS.social, SEED_SOCIAL);
     }
   },
@@ -873,7 +1061,8 @@ export const socialApi = {
         body: JSON.stringify(config),
       });
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const next = { ...config, updatedAt: new Date().toISOString() };
       return writeLocal(FALLBACK_KEYS.social, next);
     }
@@ -901,7 +1090,8 @@ export const admissionFormApi = {
         '/api/admin/admission-form/summary'
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -927,7 +1117,8 @@ export const admissionFormApi = {
         }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -949,7 +1140,8 @@ export const admissionFormApi = {
     try {
       const res = await apiFetch<{ data: AdmissionFormConfigStore }>('/api/admin/admission-form');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -971,7 +1163,8 @@ export const admissionFormApi = {
         }
       );
       return { store: res.data, createdSessionId: res.createdSessionId };
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1002,7 +1195,8 @@ export const admissionFormApi = {
         }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1030,7 +1224,8 @@ export const admissionFormApi = {
         }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1066,7 +1261,8 @@ export const admissionFormApi = {
         { method: 'POST' }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1083,7 +1279,8 @@ export const admissionFormApi = {
         { method: 'POST' }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1109,7 +1306,8 @@ export const admissionFormApi = {
         { method: 'DELETE' }
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       const cfg = readLocal<AdmissionFormConfigStore>(
         FALLBACK_KEYS.admissionForm,
         SEED_ADMISSION_FORM_CONFIG
@@ -1129,7 +1327,8 @@ export const careersApi = {
     try {
       const res = await apiFetch<{ data: CareerApplication[] }>('/api/admin/careers');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return [];
     }
   },
@@ -1163,7 +1362,7 @@ export const careersApi = {
   },
   async downloadResume(c: CareerApplication): Promise<void> {
     if (!c.resume?.storedFile) throw new Error('No resume file stored on the server.');
-    window.open(`/api/admin/careers/${encodeURIComponent(c.id)}/resume`, '_blank');
+    window.open(`/api/admin/careers/${encodeURIComponent(c.id)}/resume`, '_blank', 'noopener,noreferrer');
   },
 };
 
@@ -1172,7 +1371,8 @@ export const paymentsApi = {
     try {
       const res = await apiFetch<{ data: PaymentRecord[] }>('/api/admin/payments');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return [];
     }
   },
@@ -1222,7 +1422,8 @@ export const lifeApi = {
     try {
       const res = await apiFetch<{ data: LifeItem[] }>('/api/admin/life');
       return res.data;
-    } catch {
+    } catch (err) {
+      offlineOnly(err);
       return [];
     }
   },
@@ -1253,7 +1454,14 @@ export const auditApi = {
     from?: string;
     to?: string;
     limit?: number;
-  }): Promise<{ total: number; rows: AuditRecord[] }> {
+    eligibleOnly?: boolean;
+  }): Promise<{
+    total: number;
+    rows: AuditRecord[];
+    eligibleCount: number;
+    retentionMonths: number;
+    cutoffDate: string;
+  }> {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);
     if (params.module) qs.set('module', params.module);
@@ -1261,15 +1469,61 @@ export const auditApi = {
     if (params.from) qs.set('from', params.from);
     if (params.to) qs.set('to', params.to);
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.eligibleOnly) qs.set('eligibleOnly', '1');
     try {
-      const res = await apiFetch<{ data?: { total: number; rows: AuditRecord[] }; total?: number; rows?: AuditRecord[] }>(
-        `/api/admin/audit-log?${qs.toString()}`
-      );
-      if (res.data) return res.data;
-      return { total: res.total || 0, rows: res.rows || [] };
-    } catch {
-      return { total: 0, rows: [] };
+      const res = await apiFetch<{
+        data?: {
+          total: number;
+          rows: AuditRecord[];
+          eligibleCount?: number;
+          retentionMonths?: number;
+          cutoffDate?: string;
+        };
+        total?: number;
+        rows?: AuditRecord[];
+      }>(`/api/admin/audit-log?${qs.toString()}`);
+      const d = res.data || { total: res.total || 0, rows: res.rows || [] };
+      return {
+        total: d.total || 0,
+        rows: d.rows || [],
+        eligibleCount: d.eligibleCount ?? 0,
+        retentionMonths: d.retentionMonths ?? 6,
+        cutoffDate: d.cutoffDate || getAuditLogCutoff().toISOString(),
+      };
+    } catch (err) {
+      offlineOnly(err);
+      return {
+        total: 0,
+        rows: [],
+        eligibleCount: 0,
+        retentionMonths: 6,
+        cutoffDate: getAuditLogCutoff().toISOString(),
+      };
     }
+  },
+
+  async cleanup(
+    payload: { mode: 'all_eligible' } | { mode: 'selected'; ids: string[] }
+  ): Promise<{
+    deletedCount: number;
+    deletedIds: string[];
+    remainingTotal: number;
+    eligibleCount: number;
+    cutoffDate: string;
+  }> {
+    const res = await apiFetch<{
+      data: {
+        deletedCount: number;
+        deletedIds: string[];
+        remainingTotal: number;
+        eligibleCount: number;
+        cutoffDate: string;
+      };
+    }>('/api/admin/audit-log/cleanup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
   },
 };
 
@@ -1367,26 +1621,44 @@ export const gatewayApi = {
     );
     return res.data;
   },
-  // Legacy helpers retained for backward compatibility
-  async get(): Promise<GatewayView> {
-    const res = await apiFetch<{ data: GatewayView }>('/api/admin/payment-gateway');
+  async testWebhook(
+    id: string,
+    payload: {
+      action: 'simulate' | 'verify';
+      isTestMode?: boolean;
+      draftWebhookSecret?: string;
+      draftSaltKey?: string;
+      draftSaltIndex?: string;
+      rawPayload?: string;
+      signatureHeader?: string;
+      timestampHeader?: string;
+    }
+  ): Promise<WebhookTestResult> {
+    const res = await apiFetch<{ data: WebhookTestResult }>(
+      `/api/admin/payment-gateways/${encodeURIComponent(id)}/test-webhook`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
     return res.data;
   },
-  async save(payload: {
-    provider: string;
-    mode: 'test' | 'live';
-    enabled: boolean;
-    values: Record<string, string>;
-    urls: { live: string; test: string };
-  }): Promise<GatewayView> {
-    const res = await apiFetch<{ data: GatewayView }>('/api/admin/payment-gateway', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    return res.data;
-  },
-  async test(): Promise<GatewayTestResult> {
-    const res = await apiFetch<{ data: GatewayTestResult }>('/api/admin/payment-gateway/test', {
+  async retryError(errorId: string): Promise<{
+    ok: boolean;
+    gatewayName: string;
+    kind: string;
+    detail: string;
+    dashboard: PaymentGatewayDashboardData;
+  }> {
+    const res = await apiFetch<{
+      data: {
+        ok: boolean;
+        gatewayName: string;
+        kind: string;
+        detail: string;
+        dashboard: PaymentGatewayDashboardData;
+      };
+    }>(`/api/admin/payment-gateways/errors/${encodeURIComponent(errorId)}/retry`, {
       method: 'POST',
     });
     return res.data;
