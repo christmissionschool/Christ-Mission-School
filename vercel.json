@@ -115,6 +115,11 @@
       "continue": true
     },
     {
+      "src": "^/contact$",
+      "dest": "/contact.html",
+      "continue": true
+    },
+    {
       "handle": "filesystem"
     },
     {

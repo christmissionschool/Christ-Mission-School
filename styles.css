@@ -4550,16 +4550,24 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
 .cms-enquiry-form__status.is-ok { color: #047857; font-weight: 600; }
 .cms-enquiry-form__status.is-error { color: #b91c1c; font-weight: 600; }
 
-/* Home page footer: "Send us a message" enquiry form (outside the page editor's region, so it always shows) */
-.footer-enquiry {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 32px; align-items: start;
-  padding-top: 8px; padding-bottom: 40px; margin-bottom: 40px; border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+/* Contact page: school details beside the "Send us a message" form */
+.contact-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 32px; align-items: start; }
+.contact-page__details, .contact-page__form > div {
+  background: #fff; border-radius: 20px; padding: 28px; box-shadow: 0 10px 30px rgba(11, 27, 62, 0.08);
 }
-.footer-enquiry__title { color: #fff; font-size: 28px; margin: 0 0 10px; }
-.footer-enquiry__text { color: rgba(255, 255, 255, 0.78); font-size: 15px; line-height: 1.6; margin: 0; max-width: 42ch; }
-.footer-enquiry__card { background: #fff; border-radius: 18px; padding: 24px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); }
-.footer-enquiry__card .cms-enquiry-form { margin-top: 0; }
-@media (max-width: 820px) {
-  .footer-enquiry { grid-template-columns: 1fr; gap: 20px; }
-  .footer-enquiry__card { padding: 18px; }
+.contact-page__heading { font-size: 26px; color: var(--navy); margin: 0 0 6px; }
+.contact-page__sub { margin: 0; color: #64748b; font-size: 14px; }
+.contact-page__list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 18px; }
+.contact-page__list li { display: flex; gap: 14px; align-items: flex-start; font-size: 15px; line-height: 1.6; color: #334155; }
+.contact-page__list a { color: var(--navy); font-weight: 600; text-decoration: none; }
+.contact-page__list a:hover, .contact-page__note a:hover { text-decoration: underline; }
+.contact-page__icon {
+  flex: none; width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(212, 162, 76, 0.16); color: var(--navy);
+}
+.contact-page__note { margin: 22px 0 0; padding-top: 18px; border-top: 1px solid #e2e8f0; font-size: 14px; color: #475569; }
+.contact-page__note a { color: var(--navy); font-weight: 600; }
+@media (max-width: 860px) {
+  .contact-page { grid-template-columns: 1fr; gap: 20px; }
+  .contact-page__details, .contact-page__form > div { padding: 20px; }
 }

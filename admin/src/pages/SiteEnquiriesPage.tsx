@@ -92,7 +92,7 @@ export function SiteEnquiriesPage() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
           <Inbox className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-2 text-sm font-semibold text-slate-700">No messages{filter !== 'All' || query ? ' match' : ' yet'}</p>
-          <p className="text-xs text-slate-500">Messages sent through the “Send us a message” form at the bottom of the website’s pages will appear here.</p>
+          <p className="text-xs text-slate-500">Messages sent through the “Send us a message” form on the website’s Contact Us page will appear here.</p>
         </div>
       ) : (
         <ul className="space-y-2.5">

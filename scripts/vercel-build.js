@@ -7,7 +7,7 @@ const root = path.join(__dirname, '..');
 const out = path.join(root, 'vercel-public');
 const files = [
   'index.html', 'about-us.html', 'academics.html', 'admissions.html', 'admission-status.html',
-  'careers.html', 'careers-apply.html', 'life-at-cms.html', 'news.html', 'our-mission.html',
+  'careers.html', 'careers-apply.html', 'contact.html', 'life-at-cms.html', 'news.html', 'our-mission.html',
   'payment.html', 'styles.css', 'script.js', 'favicon.ico',
 ];
 

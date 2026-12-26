@@ -3729,6 +3729,8 @@ const PUBLIC_STATIC_FILES = {
   '/admission-status': 'admission-status.html',
   '/admission-status.html': 'admission-status.html',
   '/careers.html': 'careers.html',
+  '/contact': 'contact.html',
+  '/contact.html': 'contact.html',
   '/careers-apply.html': 'careers-apply.html',
   '/life-at-cms.html': 'life-at-cms.html',
   '/news.html': 'news.html',
