@@ -4,7 +4,7 @@
  * Supabase first and the server starts only after that worked, so a failed download can never start
  * the site with empty data (which would then overwrite the good cloud copy).
  */
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const path = require('path');
 const { createCloudSync, createSupabaseAdapter, setCloudSync } = require('./cloud-sync');
 
@@ -25,6 +25,16 @@ async function main() {
     }
     require('../server.js');
     return;
+  }
+
+  if (key.startsWith('sb_publishable_')) {
+    console.error('[cloud] SUPABASE_SECRET_KEY holds the publishable key. Use the project\'s secret key (sb_secret_...).');
+    process.exit(1);
+  }
+  if (!key.startsWith('sb_secret_') && !key.startsWith('eyJ')) {
+    console.warn(
+      '[cloud] SUPABASE_SECRET_KEY does not look like a Supabase secret key (expected sb_secret_... or a service_role key starting eyJ).'
+    );
   }
 
   const sync = createCloudSync({ storageDir: STORAGE_DIR, adapter: createSupabaseAdapter({ url, key, bucket }) });

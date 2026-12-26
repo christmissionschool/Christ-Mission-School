@@ -1596,8 +1596,20 @@ export const auditApi = {
   },
 };
 
+export interface StorageStatus {
+  enabled: boolean;
+  ready?: boolean;
+  files?: number;
+  lastSyncAt?: string | null;
+  lastError?: string;
+}
+
 /** Full backup (Super Admin): downloads one zip with all saved data and uploaded files. */
 export const backupApi = {
+  async storageStatus(): Promise<StorageStatus> {
+    const res = await apiFetch<{ data: StorageStatus }>('/api/admin/storage-status');
+    return res.data;
+  },
   async download(): Promise<{ fileName: string; files: number }> {
     const res = await fetch('/api/admin/backup', { credentials: 'include' });
     if (!res.ok) {
