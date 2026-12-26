@@ -18,6 +18,7 @@ const {
   cleanSettings,
   publicSettings,
   admissionsState,
+  admissionsClosedReason,
   maintenanceGate,
   registerMaintenanceCheck,
 } = require('./server/control-center');
@@ -373,13 +374,30 @@ function publicUser(u) {
 // 1) Vercel (production domain) asks /api/public/maintenance-check from middleware.ts before serving any page.
 // 2) Requests that reach this server directly go through maintenanceGate.
 // Admin portal, /api, /uploads, /assets and static files are never blocked. Public pages show the notice to everyone.
-registerMaintenanceCheck(app, settingsStore);
+/** Admission Form Editor: is the published session closed right now (status "closed" or outside its dates)? */
+function formWindowState() {
+  const cfg = store.getAdmissionFormConfig();
+  const sess =
+    (cfg.publishedSessions && cfg.publishedSessions[cfg.activeSessionId]) ||
+    (Array.isArray(cfg.sessions) && cfg.sessions.find((x) => x.id === cfg.activeSessionId)) ||
+    (Array.isArray(cfg.sessions) && cfg.sessions[0]) ||
+    null;
+  if (!sess || !sess.window) return { closed: false };
+  const w = sess.window;
+  const today = todayIST();
+  const closed =
+    w.status === 'closed' ||
+    ((w.status || 'open') === 'open' && ((w.startDate && today < w.startDate) || (w.closingDate && today > w.closingDate)));
+  return { closed, message: w.closedBannerMessage || '' };
+}
+
+registerMaintenanceCheck(app, settingsStore, { getFormWindow: formWindowState });
 // Health check that is never affected by maintenance mode (point Render's health check path here)
 app.get('/healthz', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
-app.use(maintenanceGate(settingsStore));
+app.use(maintenanceGate(settingsStore, { getFormWindow: formWindowState }));
 
 function makeAuditEntry(actor, action, details) {
   return {
@@ -1892,6 +1910,38 @@ app.patch('/api/admin/admission-form/sessions/:sessionId/payment-settings', requ
   res.json({ success: true, data: cfg });
 });
 
+// Admissions Open / Waitlist / Closed applies to the live site at once (other unpublished edits stay in the draft)
+app.patch('/api/admin/admission-form/sessions/:sessionId/window-status', requireSuperAdmin, (req, res) => {
+  const cfg = store.getAdmissionFormConfig();
+  const idx = cfg.sessions.findIndex((x) => x.id === req.params.sessionId);
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Session not found.' });
+  const b = req.body || {};
+  if (!['open', 'waitlist', 'closed'].includes(b.status)) {
+    return res.status(400).json({ success: false, message: 'Status must be open, waitlist or closed.' });
+  }
+  const now = new Date().toISOString();
+  const target = cfg.sessions[idx];
+  const windowPatch = { status: b.status };
+  if (typeof b.closedBannerMessage === 'string') windowPatch.closedBannerMessage = b.closedBannerMessage.slice(0, 600);
+  cfg.sessions[idx] = { ...target, window: { ...(target.window || {}), ...windowPatch }, lastSavedAt: now };
+  cfg.publishedSessions = cfg.publishedSessions || {};
+  const pub = cfg.publishedSessions[target.id];
+  if (pub) {
+    cfg.publishedSessions[target.id] = { ...pub, window: { ...(pub.window || {}), ...windowPatch }, lastPublishedAt: now };
+  } else {
+    // never published: publish this session as it stands so the status reaches the public site
+    cfg.publishedSessions[target.id] = { ...JSON.parse(JSON.stringify(cfg.sessions[idx])), lastPublishedAt: now };
+  }
+  store.saveAdmissionFormConfig(cfg);
+  auditLog.record(req, {
+    action: 'Admissions Status Changed',
+    module: 'settings',
+    target: target.academicYear || target.id,
+    details: `Admissions set to ${b.status.toUpperCase()} for ${target.academicYear || target.id} (live).`,
+  });
+  res.json({ success: true, data: cfg });
+});
+
 app.get('/api/admin/admission-form', requireSuperAdmin, (_req, res) => {
   res.json({ success: true, data: store.getAdmissionFormConfig() });
 });
@@ -2658,7 +2708,13 @@ app.get('/api/public/cms-config', (_req, res) => {
     publishedNews: news,
     media,
     pages: publishedPages,
-    settings: publicSettings(settingsStore.get()),
+    settings: (() => {
+      const cur = settingsStore.get();
+      const pub = publicSettings(cur);
+      // Hide Admissions links whenever the page is closed, by Site Settings or by the Admission Form Editor
+      pub.admissionsPage = { enabled: !admissionsClosedReason(cur, formWindowState) };
+      return pub;
+    })(),
   });
 });
 

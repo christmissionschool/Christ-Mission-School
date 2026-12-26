@@ -1104,6 +1104,19 @@ export const admissionFormApi = {
     }
   },
 
+  /** Admissions Open / Waitlist / Closed, applied to the live public site immediately. */
+  async setWindowStatus(
+    sessionId: string,
+    status: AdmissionFormSession['window']['status'],
+    closedBannerMessage?: string
+  ): Promise<AdmissionFormConfigStore> {
+    const res = await apiFetch<{ data: AdmissionFormConfigStore }>(
+      `/api/admin/admission-form/sessions/${encodeURIComponent(sessionId)}/window-status`,
+      { method: 'PATCH', body: JSON.stringify({ status, closedBannerMessage }) }
+    );
+    return res.data;
+  },
+
   async updatePaymentSettings(
     sessionId: string,
     patch: Partial<AdmissionFormSession['submission']> & { publishLive?: boolean }
