@@ -262,7 +262,7 @@ export function SettingsPage() {
           </Field>
           <Field
             label="Online admissions"
-            hint="Closed stops new online applications. Waitlist accepts them but marks them for review."
+            hint="Closed shows “Admissions Are Currently Closed” on the Admissions page, hides Admissions links and stops new online applications. Waitlist accepts them but marks them for review. Takes effect when the box below is ticked."
           >
             <select
               className={inputCls}
