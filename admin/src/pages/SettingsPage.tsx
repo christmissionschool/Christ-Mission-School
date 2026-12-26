@@ -220,7 +220,7 @@ export function SettingsPage() {
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1E3A5F]">
             <Building2 className="h-4 w-4 text-[#D4AF37]" /> School contact details
           </div>
-          <p className="text-[11px] text-slate-500">Shown on the maintenance notice. Page text itself is edited in Web Control.</p>
+          <p className="text-[11px] text-slate-500">Shown on the maintenance notice. Page text itself is edited in the Visual Page Editor.</p>
           <Field label="School name">
             <input className={inputCls} value={draft.school.name} onChange={(e) => set('school', { ...draft.school, name: e.target.value })} />
           </Field>

@@ -10,6 +10,7 @@
  *   204 -> continue and serve the normal page
  *   503 -> serve the standalone "Site Under Maintenance" page with status 503 and Cache-Control: no-store
  *   200 + X-Admissions-Page: hidden -> the admission form page is hidden: serve the "Admissions closed" page
+ *   200 + X-Page-Override: published -> serve the page as edited in the Visual Page Editor
  * Nothing is cached here, so turning the toggle on or off in Site Settings takes effect on the next request.
  *
  * Never blocked: /admin (Super Admin / Admin portal and its login), /login, /api (auth, site settings and every
@@ -96,6 +97,22 @@ export default async function middleware(request: Request): Promise<Response> {
         'X-Robots-Tag': 'noindex',
         'X-Maintenance': 'off',
         'X-Admissions-Page': 'hidden',
+      },
+    });
+  }
+
+  // Visual Page Editor: the Super Admin published an edit of this page -> serve the edited page
+  if (res.status === 200 && res.headers.get('x-page-override') === 'published') {
+    const pageHtml = await res.text();
+    return new Response(request.method === 'HEAD' ? null : pageHtml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'CDN-Cache-Control': 'no-store',
+        'Vercel-CDN-Cache-Control': 'no-store',
+        'X-Maintenance': 'off',
+        'X-Page-Override': 'published',
       },
     });
   }

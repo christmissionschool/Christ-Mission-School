@@ -2041,6 +2041,9 @@ module.exports = {
 
   getPages: () => readJson('pages.json', createSeedPages),
   savePages: (map) => writeJson('pages.json', map),
+  // Visual Page Editor: draft / published / history of each page's editable region
+  getVisualPages: () => readJson('visual-pages.json', () => ({})),
+  saveVisualPages: (map) => writeJson('visual-pages.json', map),
 
   getMedia: () => readJson('media.json', createSeedMedia),
   saveMedia: (list) => writeJson('media.json', list),
