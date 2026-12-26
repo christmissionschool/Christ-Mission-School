@@ -356,7 +356,7 @@ function maintenancePage(s) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Site Under Maintenance — ${escHtml(school.name || 'Christ Mission School')}</title>
+<title>Website Under Maintenance — ${escHtml(school.name || 'Christ Mission School')}</title>
 <link rel="icon" href="/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -388,7 +388,7 @@ p{margin:0 0 14px;opacity:.9}
 <main class="card" role="main">
 <img class="logo" src="/assets/cms-logo.webp" alt="${escHtml(school.name || 'Christ Mission School')} logo" width="96" height="96" onerror="this.onerror=null;this.src='/assets/cms-logo.png'">
 <div class="badge">Scheduled maintenance</div>
-<h1>Site Under Maintenance</h1>
+<h1>Our Website Is Under Maintenance</h1>
 <div class="rule" aria-hidden="true"></div>
 <p>${escHtml((s.maintenance && s.maintenance.message) || 'Our website is being updated and will be back shortly.')}</p>
 <p>Thank you for your patience. Please check back soon.</p>
@@ -438,6 +438,8 @@ function maintenanceGate(settingsStore, resolveUser) {
   return (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     if (isMaintenanceExempt(req.path)) return next();
+    // Render's health checker probes "/": a 503 there would mark the service unhealthy and fail deploys
+    if (/^Render\//i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
     if (!s.maintenance.enabled) return next();
     if (resolveUser(req)) return next();

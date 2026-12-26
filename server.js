@@ -373,6 +373,11 @@ function publicUser(u) {
 // 2) Requests that reach this server directly go through maintenanceGate.
 // Admin portal, /api, /uploads, /assets and static files are never blocked; signed-in admins still see the site.
 registerMaintenanceCheck(app, settingsStore, resolveLiveUserFromReq);
+// Health check that is never affected by maintenance mode (point Render's health check path here)
+app.get('/healthz', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
 app.use(maintenanceGate(settingsStore, resolveLiveUserFromReq));
 
 function makeAuditEntry(actor, action, details) {
