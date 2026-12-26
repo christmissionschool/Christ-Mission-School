@@ -8,7 +8,7 @@ const out = path.join(root, 'vercel-public');
 const files = [
   'index.html', 'about-us.html', 'academics.html', 'admissions.html', 'admission-status.html',
   'careers.html', 'careers-apply.html', 'contact.html', 'life-at-cms.html', 'news.html', 'our-mission.html',
-  'payment.html', 'styles.css', 'script.js', 'favicon.ico',
+  'payment.html', 'styles.css', 'script.js', 'favicon.ico', 'robots.txt', 'sitemap.xml',
 ];
 
 fs.rmSync(out, { recursive: true, force: true });

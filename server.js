@@ -3739,6 +3739,8 @@ const PUBLIC_STATIC_FILES = {
   '/styles.css': 'styles.css',
   '/script.js': 'script.js',
   '/favicon.ico': 'favicon.ico',
+  '/robots.txt': 'robots.txt',
+  '/sitemap.xml': 'sitemap.xml',
 };
 
 app.get(Object.keys(PUBLIC_STATIC_FILES), (req, res) => {

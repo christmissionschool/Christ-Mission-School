@@ -1621,7 +1621,7 @@
                   .map(function (g, i) {
                     var used = countsByGrade[g.name] || 0;
                     var seatTag = g.seatLimit ? " · " + Math.max(0, g.seatLimit - used) + " seats left" : "";
-                    var feeTag = session.submission.paymentEnabled ? " (₹" + g.fee + ")" : "";
+                    var feeTag = session.submission.paymentEnabled ? " (₹" + (Number(g.fee) || 0) + ")" : "";
                     return (
                       '<label class="adm-radio">' +
                         '<input type="radio" name="class_applying" value="' + esc(g.name) + '"' + (i === 0 ? " checked" : "") + ' required />' +
@@ -1719,45 +1719,52 @@
             .map(function (f) {
               var spanStyle = f.width === "full" ? "grid-column:1 / -1;" : "";
               var reqStar = f.required ? ' <span class="req">*</span>' : "";
+              // Each label is tied to its control (or its group) so screen readers announce the field name
+              var fid = "dyn_" + String(f.key || "").replace(/[^A-Za-z0-9_-]/g, "_");
+              var isGroup = f.type === "radio" || f.type === "checkbox";
+              var minLen = f.validation ? parseInt(f.validation.minLength, 10) : NaN;
+              var maxLen = f.validation ? parseInt(f.validation.maxLength, 10) : NaN;
               var inputHtml = "";
               if (f.type === "textarea") {
-                inputHtml = '<textarea name="' + esc(f.key) + '" rows="3" placeholder="' + esc(f.placeholder || "") + '"' + (f.required ? " required" : "") + "></textarea>";
+                inputHtml = '<textarea id="' + fid + '" name="' + esc(f.key) + '" rows="3" placeholder="' + esc(f.placeholder || "") + '"' + (f.required ? " required" : "") + "></textarea>";
               } else if (f.type === "select") {
                 inputHtml =
-                  '<select name="' + esc(f.key) + '"' + (f.required ? " required" : "") + '>' +
+                  '<select id="' + fid + '" name="' + esc(f.key) + '"' + (f.required ? " required" : "") + '>' +
                     '<option value="">' + esc(f.placeholder || "Select an option") + "</option>" +
                     (f.options || []).map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + "</option>"; }).join("") +
                   "</select>";
               } else if (f.type === "radio") {
                 inputHtml =
-                  '<div class="adm-inline-radios">' +
+                  '<div class="adm-inline-radios" role="radiogroup" aria-labelledby="' + fid + '_label">' +
                     (f.options || []).map(function (o) {
                       return '<label class="adm-radio"><input type="radio" name="' + esc(f.key) + '" value="' + esc(o) + '"' + (f.required ? " required" : "") + ' /><span>' + esc(o) + "</span></label>";
                     }).join("") +
                   "</div>";
               } else if (f.type === "checkbox") {
                 inputHtml =
-                  '<div class="adm-inline-radios">' +
+                  '<div class="adm-inline-radios" role="group" aria-labelledby="' + fid + '_label">' +
                     (f.options || []).map(function (o) {
                       return '<label class="adm-radio"><input type="checkbox" name="' + esc(f.key) + '" value="' + esc(o) + '" /><span>' + esc(o) + "</span></label>";
                     }).join("") +
                   "</div>";
               } else if (f.type === "file") {
                 var accept = (f.validation && f.validation.acceptedFormats ? f.validation.acceptedFormats.map(function (x) { return "." + x.toLowerCase(); }).join(",") : ".pdf,.jpg,.jpeg,.png");
-                inputHtml = '<input type="file" name="' + esc(f.key) + '" accept="' + esc(accept) + '"' + (f.required ? " required" : "") + " />";
+                inputHtml = '<input type="file" id="' + fid + '" name="' + esc(f.key) + '" accept="' + esc(accept) + '"' + (f.required ? " required" : "") + " />";
               } else {
                 var t = f.type === "phone" ? "tel" : f.type;
                 inputHtml =
-                  '<input type="' + esc(t) + '" name="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '"' +
+                  '<input type="' + esc(t) + '" id="' + fid + '" name="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '"' +
                   (f.required ? " required" : "") +
-                  (f.validation && f.validation.minLength ? ' minlength="' + f.validation.minLength + '"' : "") +
-                  (f.validation && f.validation.maxLength ? ' maxlength="' + f.validation.maxLength + '"' : "") +
+                  (minLen > 0 ? ' minlength="' + minLen + '"' : "") +
+                  (maxLen > 0 ? ' maxlength="' + maxLen + '"' : "") +
                   (f.validation && f.validation.pattern ? ' pattern="' + esc(f.validation.pattern) + '"' : "") +
                   " />";
               }
               return (
                 '<div class="adm-field" data-dyn-field="' + esc(f.key) + '" style="' + spanStyle + '">' +
-                  '<label>' + esc(f.label) + reqStar + "</label>" +
+                  (isGroup
+                    ? '<label id="' + fid + '_label">' + esc(f.label) + reqStar + "</label>"
+                    : '<label for="' + fid + '">' + esc(f.label) + reqStar + "</label>") +
                   inputHtml +
                   (f.helperText ? '<small style="display:block;margin-top:4px;font-size:11px;color:#64748b;">' + esc(f.helperText) + "</small>" : "") +
                 "</div>"
@@ -1792,7 +1799,7 @@
                         '<div class="adm-field" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">' +
                           '<label style="font-weight:600;color:#1E3A5F;">' + esc(doc.label) + (doc.status === "mandatory" ? ' <span class="req">*</span>' : ' <span style="font-weight:400;color:#64748b;">(Optional)</span>') + "</label>" +
                           '<p style="margin:2px 0 8px;font-size:11px;color:#64748b;">' + esc(doc.description) + " · " + esc((doc.acceptedFormats || []).join("/")) + " (Max " + doc.maxSizeMb + "MB)</p>" +
-                          '<input type="file" data-doc-key="' + esc(doc.key) + '" data-doc-label="' + esc(doc.label) + '" data-doc-max="' + doc.maxSizeMb + '" accept="' + esc(accept) + '"' + (doc.status === "mandatory" ? " required" : "") + " />" +
+                          '<input type="file" data-doc-key="' + esc(doc.key) + '" data-doc-label="' + esc(doc.label) + '" aria-label="' + esc("Upload " + doc.label) + '" data-doc-max="' + (Number(doc.maxSizeMb) || 5) + '" accept="' + esc(accept) + '"' + (doc.status === "mandatory" ? " required" : "") + " />" +
                         "</div>"
                       );
                     })
