@@ -1353,6 +1353,10 @@ app.post('/api/public/admissions', publicSubmitLimiter, (req, res) => {
   if (!raw.student || !raw.student.fullName) {
     return res.status(400).json({ success: false, message: 'Missing student details.' });
   }
+  // The Super Admin has hidden the admission form page: refuse new applications too
+  if (!settingsStore.get().admissionsPage.enabled) {
+    return res.status(403).json({ success: false, message: 'Admissions are currently closed.' });
+  }
   // Never trust the browser for id, status or payment: clean and validate every field
   const cleaned = admissionsEngine.cleanPublicSubmission(raw);
   if (cleaned.error) return res.status(400).json({ success: false, message: cleaned.error });
@@ -2605,7 +2609,9 @@ app.put('/api/admin/settings', requireSuperAdmin, (req, res) => {
     target: 'Site settings',
     details: next.maintenance.enabled !== current.maintenance.enabled
       ? `Maintenance mode turned ${next.maintenance.enabled ? 'ON' : 'OFF'}.`
-      : 'Saved site settings.',
+      : next.admissionsPage.enabled !== current.admissionsPage.enabled
+        ? `Admissions page ${next.admissionsPage.enabled ? 'shown to the public' : 'hidden from the public'}.`
+        : 'Saved site settings.',
   });
   res.json({ success: true, data: next });
 });

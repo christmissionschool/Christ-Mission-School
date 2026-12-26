@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, ExternalLink, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
+import { Building2, ExternalLink, FileText, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
 import { settingsApi } from '../services/api';
 import type { SiteSettings } from '../types';
 import { useToast } from '../context/ToastContext';
@@ -26,6 +26,7 @@ export function SettingsPage() {
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
+  const [confirmHideAdmissions, setConfirmHideAdmissions] = useState(false);
 
   function loadSettings() {
     setLoadError('');
@@ -77,6 +78,7 @@ export function SettingsPage() {
         school: next.school,
         academicYear: next.academicYear,
         admissionsBanner: next.admissionsBanner,
+        admissionsPage: next.admissionsPage,
         notificationEmail: next.notificationEmail,
         sections: next.sections,
       });
@@ -92,6 +94,7 @@ export function SettingsPage() {
 
   const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
   const maintenanceOn = saved.maintenance.enabled;
+  const admissionsVisible = saved.admissionsPage.enabled;
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -146,6 +149,65 @@ export function SettingsPage() {
               maxLength={400}
               value={draft.maintenance.message}
               onChange={(e) => set('maintenance', { ...draft.maintenance, message: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+        </div>
+      </section>
+
+      {/* Admissions page on the public website */}
+      <section
+        className={`rounded-2xl border p-5 ${admissionsVisible ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-300 bg-amber-50/70'}`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className={`rounded-xl p-2.5 ${admissionsVisible ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'}`}>
+              <FileText className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Admission form page is{' '}
+                {admissionsVisible ? <span className="text-emerald-700">VISIBLE to the public</span> : <span className="text-amber-700">HIDDEN from the public</span>}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 max-w-xl">
+                When hidden, the Admissions page shows an “Admissions are currently closed” notice instead of the form, Admissions links and
+                buttons disappear from the website, and new online applications are refused. The application status page stays open for
+                parents who already applied.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="/admissions.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> View page
+            </a>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                admissionsVisible
+                  ? setConfirmHideAdmissions(true)
+                  : save({ ...draft, admissionsPage: { ...draft.admissionsPage, enabled: true } }, 'The admission form page is visible to the public again.')
+              }
+              className={`rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+                admissionsVisible ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {admissionsVisible ? 'Hide admission page' : 'Show admission page'}
+            </button>
+          </div>
+        </div>
+        <div className="mt-4">
+          <Field label="Message shown while the page is hidden" hint="For example: when the next admissions open, and a phone number to call.">
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={draft.admissionsPage.message}
+              onChange={(e) => set('admissionsPage', { ...draft.admissionsPage, message: e.target.value })}
               className={inputCls}
             />
           </Field>
@@ -289,6 +351,21 @@ export function SettingsPage() {
           </button>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmHideAdmissions}
+        title="Hide the admission form page?"
+        description="Visitors will see an “Admissions are currently closed” notice instead of the form until you show it again."
+        confirmLabel="Hide page"
+        destructive
+        busy={saving}
+        warningItems={['Parents will not be able to submit new online applications.', 'Existing applicants can still use the status page.']}
+        onCancel={() => setConfirmHideAdmissions(false)}
+        onConfirm={async () => {
+          await save({ ...draft, admissionsPage: { ...draft.admissionsPage, enabled: false } }, 'The admission form page is now hidden from the public.');
+          setConfirmHideAdmissions(false);
+        }}
+      />
 
       <ConfirmModal
         open={confirmMaintenance}

@@ -231,6 +231,11 @@ function defaultSettings() {
       status: 'Open',
       text: 'Admissions Open for Academic Session 2026–27 (Nursery to Class 8)',
     },
+    admissionsPage: {
+      enabled: true,
+      message:
+        'Admissions are currently closed. Please check back later, or contact the school office for information about the next session.',
+    },
     notificationEmail: 'cmsmirganj@gmail.com',
     sections: { homeNews: true, lifeGallery: true, careers: true },
     updatedAt: null,
@@ -250,6 +255,7 @@ function createSettingsStore(dataDir) {
         maintenance: { ...base.maintenance, ...(saved.maintenance || {}) },
         school: { ...base.school, ...(saved.school || {}) },
         admissionsBanner: { ...base.admissionsBanner, ...(saved.admissionsBanner || {}) },
+        admissionsPage: { ...base.admissionsPage, ...(saved.admissionsPage || {}) },
         sections: { ...base.sections, ...(saved.sections || {}) },
       };
     } catch {
@@ -311,6 +317,10 @@ function cleanSettings(body, current) {
     }
     if (b.admissionsBanner.text !== undefined) next.admissionsBanner.text = str(b.admissionsBanner.text, 200);
   }
+  if (b.admissionsPage) {
+    if (b.admissionsPage.enabled !== undefined) next.admissionsPage.enabled = Boolean(b.admissionsPage.enabled);
+    if (b.admissionsPage.message !== undefined) next.admissionsPage.message = str(b.admissionsPage.message, 400);
+  }
   if (b.notificationEmail !== undefined) {
     const e = str(b.notificationEmail, 120);
     if (e && !isEmail(e)) return { error: 'Notification email address is not valid.' };
@@ -330,6 +340,7 @@ function publicSettings(s) {
     school: s.school,
     academicYear: s.academicYear,
     admissionsBanner: s.admissionsBanner,
+    admissionsPage: { enabled: s.admissionsPage.enabled },
     sections: s.sections,
   };
 }
@@ -343,7 +354,7 @@ function escHtml(v) {
  * Standalone "Site Under Maintenance" page. It deliberately has no site navbar, footer or script.js,
  * and uses only inline CSS plus /assets/cms-logo.* (assets are never blocked), so it renders on its own.
  */
-function maintenancePage(s) {
+function noticePage(s, { title, badge, heading, message, extraHtml }) {
   const school = s.school || {};
   const tel = String(school.phone || '').replace(/[^\d+]/g, '');
   const contact = [
@@ -356,7 +367,7 @@ function maintenancePage(s) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Website Under Maintenance — ${escHtml(school.name || 'Christ Mission School')}</title>
+<title>${escHtml(title)} — ${escHtml(school.name || 'Christ Mission School')}</title>
 <link rel="icon" href="/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -381,22 +392,49 @@ p{margin:0 0 14px;opacity:.9}
 .contact a:hover{text-decoration:underline}
 .dot{margin:0 10px;opacity:.6}
 .school{margin-top:26px;font-size:13px;opacity:.65}
+.actions{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.btn{display:inline-block;padding:10px 20px;border-radius:999px;font-weight:600;font-size:14px;text-decoration:none}
+.btn--gold{background:linear-gradient(180deg,var(--gold-light),var(--gold));color:var(--navy)}
+.btn--ghost{border:1px solid rgba(212,162,76,.55);color:var(--gold-light)}
 @media (max-width:480px){.card{padding:36px 20px}.dot{display:block;height:0;overflow:hidden}}
 </style>
 </head>
 <body>
 <main class="card" role="main">
 <img class="logo" src="/assets/cms-logo.webp" alt="${escHtml(school.name || 'Christ Mission School')} logo" width="96" height="96" onerror="this.onerror=null;this.src='/assets/cms-logo.png'">
-<div class="badge">Scheduled maintenance</div>
-<h1>Our Website Is Under Maintenance</h1>
+<div class="badge">${escHtml(badge)}</div>
+<h1>${escHtml(heading)}</h1>
 <div class="rule" aria-hidden="true"></div>
-<p>${escHtml((s.maintenance && s.maintenance.message) || 'Our website is being updated and will be back shortly.')}</p>
-<p>Thank you for your patience. Please check back soon.</p>
+<p>${escHtml(message)}</p>
+${extraHtml || ''}
 ${contact ? `<p class="contact">${contact}</p>` : ''}
 <p class="school">${escHtml(school.name || 'Christ Mission School')}${school.address ? ` — ${escHtml(school.address)}` : ''}</p>
 </main>
 </body>
 </html>`;
+}
+
+function maintenancePage(s) {
+  return noticePage(s, {
+    title: 'Website Under Maintenance',
+    badge: 'Scheduled maintenance',
+    heading: 'Our Website Is Under Maintenance',
+    message: (s.maintenance && s.maintenance.message) || 'Our website is being updated and will be back shortly.',
+    extraHtml: '<p>Thank you for your patience. Please check back soon.</p>',
+  });
+}
+
+/** Shown instead of the admission form page while the Super Admin has hidden it. */
+function admissionsClosedPage(s) {
+  return noticePage(s, {
+    title: 'Admissions Closed',
+    badge: 'Admissions',
+    heading: 'Admissions Are Currently Closed',
+    message: (s.admissionsPage && s.admissionsPage.message) || 'Admissions are currently closed.',
+    extraHtml:
+      '<div class="actions"><a class="btn btn--gold" href="/">Go to the home page</a>' +
+      '<a class="btn btn--ghost" href="/admission-status">Track an existing application</a></div>',
+  });
 }
 
 /** Headers for the maintenance response: 503, never cached by browsers or CDNs. */
@@ -408,6 +446,28 @@ function sendMaintenance(res, s) {
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
   res.type('html').send(maintenancePage(s));
+}
+
+function sendAdmissionsClosed(res, s) {
+  res.status(200);
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  res.setHeader('X-Admissions-Page', 'hidden');
+  res.type('html').send(admissionsClosedPage(s));
+}
+
+/** The public admission form page (the status tracker and payment page stay open for existing applicants). */
+function isAdmissionsPagePath(rawPath) {
+  let p = rawPath || '/';
+  try {
+    p = decodeURIComponent(p);
+  } catch {
+    /* keep raw path */
+  }
+  p = p.replace(/\/+/g, '/').toLowerCase().replace(/\/$/, '');
+  return p === '/admissions.html' || p === '/admissions';
 }
 
 /** Paths that must keep working while maintenance mode is on (admin portal, APIs, uploads, static assets). */
@@ -440,21 +500,26 @@ function maintenanceGate(settingsStore) {
     // Render's health checker probes "/": a 503 there would mark the service unhealthy and fail deploys
     if (/^Render\//i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
-    if (!s.maintenance.enabled) return next();
-    sendMaintenance(res, s); // everyone, signed-in admins included: the admin panel itself stays reachable
+    if (s.maintenance.enabled) return sendMaintenance(res, s); // everyone, signed-in admins included
+    if (!s.admissionsPage.enabled && isAdmissionsPagePath(req.path)) return sendAdmissionsClosed(res, s);
+    next();
   };
 }
 
 /**
- * GET /api/public/maintenance-check — called by Vercel Routing Middleware (middleware.ts) for every public page.
- * 204 = show the normal site; 503 + HTML = show this maintenance page instead. Never cached.
+ * GET /api/public/maintenance-check?path=/page — called by Vercel Routing Middleware (middleware.ts) for every public page.
+ * 204 = show the normal page; 503 + HTML = maintenance page; 200 + HTML with X-Admissions-Page: hidden = admissions closed page.
+ * Never cached.
  */
 function registerMaintenanceCheck(app, settingsStore) {
   app.get('/api/public/maintenance-check', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const s = settingsStore.get();
-    if (!s.maintenance.enabled) return res.status(204).end();
-    sendMaintenance(res, s);
+    if (s.maintenance.enabled) return sendMaintenance(res, s);
+    // ?path= tells which public page the visitor asked for (sent by middleware.ts)
+    const asked = typeof req.query.path === 'string' ? req.query.path.slice(0, 300) : '';
+    if (!s.admissionsPage.enabled && isAdmissionsPagePath(asked)) return sendAdmissionsClosed(res, s);
+    res.status(204).end();
   });
 }
 
@@ -473,4 +538,6 @@ module.exports = {
   registerMaintenanceCheck,
   isMaintenanceExempt,
   maintenancePage,
+  admissionsClosedPage,
+  isAdmissionsPagePath,
 };
