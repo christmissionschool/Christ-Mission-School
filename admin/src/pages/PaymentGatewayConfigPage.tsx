@@ -797,6 +797,17 @@ export function PaymentGatewayConfigPage() {
           </p>
         </div>
       )}
+      {gateway.providerName === 'razorpay' && (
+        <div className="flex items-start gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <p>
+            <b>Parents see &ldquo;Pay Online&rdquo; on the payment page</b> when Razorpay is the primary or fallback gateway, its
+            keys are saved for the current mode, and &ldquo;Razorpay / Cards&rdquo; is ON in Admission Form Editor &rarr; payment
+            settings. In Test mode, payments are checked but never mark an application Paid. Turn on automatic capture in the
+            Razorpay Dashboard and add the webhook below.
+          </p>
+        </div>
+      )}
       {!isManualUpi && gateway.publicCheckoutConnected === false && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />

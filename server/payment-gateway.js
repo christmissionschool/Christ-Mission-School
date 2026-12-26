@@ -610,6 +610,47 @@ function providerGet({ host, path: reqPath, headers }, timeoutMs = 6000) {
   });
 }
 
+/** JSON request to a provider API. Resolves with { status, json } or { error }. Never throws. */
+function httpsJson({ method, host, path: reqPath, headers = {}, body }, timeoutMs = 10000) {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const req = https.request(
+      {
+        method,
+        host,
+        path: reqPath,
+        timeout: timeoutMs,
+        headers: {
+          Accept: 'application/json',
+          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size <= 1024 * 1024) chunks.push(c);
+        });
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode, json });
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('Connection timed out')));
+    req.on('error', (err) => resolve({ error: err.message }));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 /**
  * Real key check for providers with a simple read-only API. Returns null for providers where only a
  * format + reachability check is possible (PhonePe, PayU).
@@ -1646,8 +1687,8 @@ function createGatewayEngine(dataDir, engineOptions = {}) {
       hasWebhookSecret: activeEnv.hasWebhookSecret,
       maskedWebhookSecret: activeEnv.maskedWebhookSecret,
       credentialsUnreadable: activeEnv.credentialsUnreadable,
-      // The public payment page can collect money only through Manual UPI today; API gateways have no checkout there yet
-      publicCheckoutConnected: Boolean(norm.isCustom || norm.providerName === 'manual_upi'),
+      // The public payment page collects money through Manual UPI and Razorpay; the other API gateways have no checkout there yet
+      publicCheckoutConnected: Boolean(norm.isCustom || norm.providerName === 'manual_upi' || norm.providerName === 'razorpay'),
       environments: {
         test: testEnv,
         live: liveEnv,
@@ -2412,6 +2453,125 @@ function createGatewayEngine(dataDir, engineOptions = {}) {
     return { ...first, gateway: cfg };
   }
 
+  /* ---------------------------------------------------------------- Razorpay Standard Checkout */
+
+  const razorpayHttp = engineOptions.razorpayHttp || httpsJson;
+
+  /** The Razorpay gateway when it is switched on (primary or fallback) and has keys for its current mode. */
+  function getRazorpayCheckoutGateway() {
+    const cfg = readConfigs().find((c) => c.providerName === 'razorpay');
+    if (!cfg || (!cfg.isActive && !cfg.isFallback) || !isGatewayConfigured(cfg)) return null;
+    return cfg;
+  }
+
+  function razorpayCreds(cfg, modeName) {
+    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+    const creds = cryptoHelper.decryptJson(slot.credentials);
+    return { keyId: String(creds.apiKey || '').trim(), keySecret: String(creds.apiSecret || '').trim() };
+  }
+
+  function razorpayAuth(creds) {
+    return { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}` };
+  }
+
+  function razorpayErrorMessage(res) {
+    if (res.error) return `Could not reach Razorpay (${res.error}).`;
+    const desc = res.json && res.json.error && res.json.error.description;
+    return `Razorpay answered HTTP ${res.status}${desc ? `: ${String(desc).slice(0, 200)}` : ''}.`;
+  }
+
+  /**
+   * Creates a real Razorpay order for the given amount (the fee from the application record, never the browser).
+   * Throws an Error with .status on failure.
+   */
+  async function createRazorpayOrder({ amount, applicationId, customerName }) {
+    const cfg = getRazorpayCheckoutGateway();
+    if (!cfg) throw Object.assign(new Error('Online payment is not available right now.'), { status: 503 });
+    const modeName = cfg.isTestMode ? 'test' : 'live';
+    const creds = razorpayCreds(cfg, modeName);
+    const fee = calculateConvenienceFee(amount, cfg);
+    const amountPaise = Math.round(fee.totalAmount * 100);
+    if (!Number.isInteger(amountPaise) || amountPaise < 100) {
+      throw Object.assign(new Error('The amount is too small for online payment.'), { status: 400 });
+    }
+    const start = Date.now();
+    const res = await razorpayHttp({
+      method: 'POST',
+      host: 'api.razorpay.com',
+      path: '/v1/orders',
+      headers: razorpayAuth(creds),
+      body: {
+        amount: amountPaise,
+        currency: cfg.currency || 'INR',
+        receipt: `CMS-${String(applicationId).replace(/[^A-Za-z0-9-]/g, '')}`.slice(0, 40),
+        notes: { applicationId: String(applicationId).slice(0, 60), purpose: 'Admission application fee' },
+      },
+    });
+    const ok = !res.error && res.status === 200 && res.json && typeof res.json.id === 'string' && res.json.amount === amountPaise;
+    recordTransactionEvent({
+      kind: 'checkout',
+      providerName: 'razorpay',
+      status: ok ? 'success' : 'failed',
+      amount: fee.totalAmount,
+      latencyMs: Date.now() - start,
+      orderId: ok ? res.json.id : '',
+      applicationId,
+      errorCode: ok ? '' : 'ORDER_CREATE_FAILED',
+      errorMessage: ok ? '' : razorpayErrorMessage(res),
+      actionableHint: ok ? '' : `Run Test Connection for Razorpay (${modeName === 'test' ? 'Test' : 'Live'} mode) and check the keys.`,
+      retryable: !ok,
+    });
+    if (!ok) {
+      if (res.status === 401) console.error('[payment-gateway] Razorpay rejected the saved keys while creating an order.');
+      throw Object.assign(new Error('Online payment could not be started. Please try again in a minute, or pay by UPI QR.'), { status: 502 });
+    }
+    return {
+      orderId: res.json.id,
+      keyId: creds.keyId,
+      amountPaise,
+      currency: res.json.currency || cfg.currency || 'INR',
+      mode: modeName,
+      displayName: cfg.displayName,
+      feeBreakdown: fee,
+      customerName: String(customerName || '').slice(0, 120),
+    };
+  }
+
+  /** Public key id for an existing order's mode (an order is reused when the parent taps Pay again). */
+  function getRazorpayKeyId(modeName) {
+    const cfg = readConfigs().find((c) => c.providerName === 'razorpay');
+    if (!cfg) return '';
+    return razorpayCreds(cfg, modeName === 'live' ? 'live' : 'test').keyId;
+  }
+
+  /** Checks the signature Razorpay Checkout hands to the browser: HMAC-SHA256("order_id|payment_id", key_secret). */
+  function verifyRazorpayCheckoutSignature({ orderId, paymentId, signature, mode }) {
+    const cfg = readConfigs().find((c) => c.providerName === 'razorpay');
+    if (!cfg) return false;
+    const creds = razorpayCreds(cfg, mode === 'live' ? 'live' : 'test');
+    if (!creds.keySecret || !orderId || !paymentId || !signature) return false;
+    const expected = crypto.createHmac('sha256', creds.keySecret).update(`${orderId}|${paymentId}`).digest('hex');
+    return safeTimingEqual(String(signature).toLowerCase(), expected);
+  }
+
+  /** Reads the payment from Razorpay itself, so the browser's word is never trusted. Resolves { payment } or { error }. */
+  async function fetchRazorpayPayment(paymentId, mode) {
+    const cfg = readConfigs().find((c) => c.providerName === 'razorpay');
+    if (!cfg) return { error: 'Razorpay is not configured.' };
+    if (!/^pay_[A-Za-z0-9]{6,40}$/.test(String(paymentId))) return { error: 'Invalid Razorpay payment id.' };
+    const creds = razorpayCreds(cfg, mode === 'live' ? 'live' : 'test');
+    const res = await razorpayHttp({
+      method: 'GET',
+      host: 'api.razorpay.com',
+      path: `/v1/payments/${encodeURIComponent(paymentId)}`,
+      headers: razorpayAuth(creds),
+    });
+    if (res.error || res.status !== 200 || !res.json || res.json.id !== paymentId) {
+      return { error: razorpayErrorMessage(res) };
+    }
+    return { payment: res.json };
+  }
+
   function getPublicCheckoutMeta() {
     const configs = readConfigs();
     const active = configs.find((c) => c.isActive && isGatewayConfigured(c)) || null;
@@ -2419,15 +2579,30 @@ function createGatewayEngine(dataDir, engineOptions = {}) {
     const isUpi = (c) => Boolean(c && (c.isCustom || c.providerName === 'manual_upi'));
     const upiGateway = [active, fallback].find(isUpi) || null;
     const upi = upiGateway ? upiGateway.customMeta : null;
+    const rzp = getRazorpayCheckoutGateway();
+    const onlineCheckout = rzp
+      ? {
+          provider: 'razorpay',
+          displayName: rzp.displayName,
+          testMode: Boolean(rzp.isTestMode),
+          currency: rzp.currency || 'INR',
+          convenienceFeeBearer: rzp.convenienceFeeBearer === 'USER' ? 'USER' : 'SCHOOL',
+          convenienceFeeType: rzp.convenienceFeeType === 'FLAT' ? 'FLAT' : 'PERCENT',
+          convenienceFeePercent: Number(rzp.convenienceFeePercent || 0),
+          convenienceFeeFlat: Number(rzp.convenienceFeeFlat || 0),
+        }
+      : null;
     if (!active) {
       return {
         upi,
+        onlineCheckout,
         active: null,
         fallback: fallback ? { providerName: fallback.providerName, displayName: fallback.displayName } : null,
       };
     }
     return {
       upi,
+      onlineCheckout,
       active: {
         providerName: active.providerName,
         displayName: active.displayName,
@@ -2460,6 +2635,11 @@ function createGatewayEngine(dataDir, engineOptions = {}) {
     recordTransactionEvent,
     recordWebhookEventReceived,
     getPublicCheckoutMeta,
+    getRazorpayCheckoutGateway,
+    createRazorpayOrder,
+    getRazorpayKeyId,
+    verifyRazorpayCheckoutSignature,
+    fetchRazorpayPayment,
     invalidateCache,
     calculateConvenienceFee,
   };
