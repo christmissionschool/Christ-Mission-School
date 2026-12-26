@@ -12,7 +12,6 @@ const AdmissionsPage = lazy(() => import('./pages/AdmissionsPage').then((m) => (
 const ConfirmedStudentsPage = lazy(() => import('./pages/ConfirmedStudentsPage').then((m) => ({ default: m.ConfirmedStudentsPage })));
 const ConfirmedStudentProfilePage = lazy(() => import('./pages/ConfirmedStudentProfilePage').then((m) => ({ default: m.ConfirmedStudentProfilePage })));
 const AdmissionFormEditorPage = lazy(() => import('./pages/AdmissionFormEditorPage').then((m) => ({ default: m.AdmissionFormEditorPage })));
-const SiteEnquiriesPage = lazy(() => import('./pages/SiteEnquiriesPage').then((m) => ({ default: m.SiteEnquiriesPage })));
 const VisualEditorPage = lazy(() => import('./pages/VisualEditorPage').then((m) => ({ default: m.VisualEditorPage })));
 const MediaManagerPage = lazy(() => import('./pages/MediaManagerPage').then((m) => ({ default: m.MediaManagerPage })));
 const NewsManagerPage = lazy(() => import('./pages/NewsManagerPage').then((m) => ({ default: m.NewsManagerPage })));
@@ -125,13 +124,6 @@ function SuperAdminOnly({
   return <>{children}</>;
 }
 
-/** Pages hidden from the Super Admin (e.g. Website Messages, which the admissions desk handles). */
-function NotForSuperAdmin({ children }: { children: React.ReactNode }) {
-  const { isSuperAdmin } = useAuth();
-  if (isSuperAdmin) return <Navigate to="/" replace />;
-  return <>{children}</>;
-}
-
 /** Route guard for Admin accounts that need a specific permission (Super Admin always passes). */
 function RequirePermission({ permission, children }: { permission: PermissionKey; children: React.ReactNode }) {
   const { user, can } = useAuth();
@@ -198,14 +190,6 @@ export function App() {
               <Route path="confirmed-students" element={<ConfirmedStudentsPage />} />
               <Route path="confirmed-students/:studentId" element={<ConfirmedStudentProfilePage />} />
               <Route path="profile" element={<ProfilePage />} />
-              <Route
-                path="website-messages"
-                element={
-                  <NotForSuperAdmin>
-                    <SiteEnquiriesPage />
-                  </NotForSuperAdmin>
-                }
-              />
               <Route
                 path="careers"
                 element={

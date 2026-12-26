@@ -2541,7 +2541,7 @@
 })();
 
 /* Website enquiry form — drawn into any element added with the Styling Studio's "Enquiry form" block
-   (data-cms-form="enquiry"). Messages are sent to /api/public/enquiries and appear in Admin → Website Messages. */
+   (data-cms-form="enquiry"). Messages are sent to /api/public/enquiries (the admin "Website Messages" page was removed). */
 (function () {
   "use strict";
   var holders = document.querySelectorAll('[data-cms-form="enquiry"]');

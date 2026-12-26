@@ -2,7 +2,7 @@
 /**
  * Website enquiry form (the "Enquiry form" element of the Styling Studio).
  * The form's markup is never stored in page HTML: pages hold a placeholder (data-cms-form="enquiry") and
- * script.js draws the fields. Messages are stored in site-enquiries.json and listed in Admin → Website Messages.
+ * script.js draws the fields. Messages are stored in site-enquiries.json. (The admin "Website Messages" page was removed; the admin endpoints below are no longer used by the panel.)
  */
 const crypto = require('crypto');
 
