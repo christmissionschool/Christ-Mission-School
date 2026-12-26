@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /payment.html
+Disallow: /admission-status
+
+Sitemap: https://www.christmissionschool.com/sitemap.xml
