@@ -205,6 +205,7 @@ export function NewsEditorModal({
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Close"
                 className="rounded-lg p-1.5 text-white/75 hover:bg-white/10"
               >
                 <X className="h-5 w-5" />

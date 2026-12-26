@@ -70,6 +70,12 @@ function getRequestOrigin(req) {
 // default admin password, which let anyone who knew that password forge sign-in tokens.
 const SESSION_SECRET = security.loadSessionSecret(DATA_DIR);
 
+// Node 22 ends the process on an unhandled promise rejection. Log it instead: a restart would lose
+// everything kept only on local disk (Render free plan). Request errors are handled by Express itself.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason instanceof Error ? reason.stack || reason.message : reason);
+});
+
 // Ensure uploads directory exists
 const UPLOADS_DIR = path.join(STORAGE_DIR, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -1548,8 +1554,9 @@ app.get('/api/public/admissions/pending/:id', statusLookupLimiter, (req, res) =>
   if (['Paid', 'Free', 'Free / Waived'].includes(payObj.status) || found.status === 'Rejected') {
     return res.status(409).json({ success: false, message: 'No pending fee payment is due for this application.' });
   }
-  // Require unguessable checkout token or verified registered parent phone (blocks sequential ID PII scraping)
-  if (found.checkoutToken && !hasValidCheckoutAccess(found, req.query.token, req.query.phone)) {
+  // Require the unguessable checkout token or the registered parent phone, also for records created without a
+  // token (older records, or a fee switched back to Pending): application IDs are sequential and guessable.
+  if (!hasValidCheckoutAccess(found, req.query.token, req.query.phone)) {
     return res.status(403).json({
       success: false,
       message: 'Please open the payment link from your application confirmation or the Application Status Tracker.',
@@ -1612,7 +1619,7 @@ app.post('/api/public/admissions/:id/complete-payment', publicSubmitLimiter, (re
       message: 'A payment reference has already been submitted and is awaiting verification by the school office.',
     });
   }
-  if (prev.checkoutToken && !hasValidCheckoutAccess(prev, req.body && req.body.checkoutToken, req.body && req.body.phone)) {
+  if (!hasValidCheckoutAccess(prev, req.body && req.body.checkoutToken, req.body && req.body.phone)) {
     return res.status(403).json({
       success: false,
       message: 'Payment verification token is missing or invalid. Please use your checkout link or Track Application Status.',
@@ -2993,10 +3000,17 @@ app.post('/api/payment/initiate', paymentInitLimiter, async (req, res) => {
   const cleanEmail = security.str(customerEmail, 160);
   const cleanAppId = security.str(applicationId, 60);
 
-  // For an admission, the fee always comes from the server record, never from the browser
-  if (cleanAppId) {
+  // Online payments are only for an application, opened with its checkout link (token) or registered phone.
+  // Without this, anyone could create gateway orders and payments-ledger rows for any name and amount.
+  if (!cleanAppId) {
+    return res.status(400).json({ success: false, message: 'Online payment must be started from an application checkout link.' });
+  }
+  // The fee always comes from the server record, never from the browser
+  {
     const app_ = store.getAdmissions().find((a) => String(a.id).toLowerCase() === cleanAppId.toLowerCase());
-    if (!app_) return res.status(404).json({ success: false, message: 'Application not found.' });
+    if (!app_ || !hasValidCheckoutAccess(app_, req.body && req.body.checkoutToken, req.body && req.body.phone)) {
+      return res.status(403).json({ success: false, message: 'Please open the payment link from your application confirmation or the Application Status Tracker.' });
+    }
     const status = app_.payment && app_.payment.status;
     if (status === 'Paid' || status === 'Free' || status === 'Free / Waived') {
       return res.status(409).json({ success: false, message: 'The fee for this application is already settled.' });

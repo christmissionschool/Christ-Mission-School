@@ -47,6 +47,7 @@ function isExempt(rawPath: string): boolean {
   if (p === '/admin' || p.startsWith('/admin/')) return true;
   if (p === '/login' || p.startsWith('/login/')) return true;
   if (p.startsWith('/uploads/') || p.startsWith('/assets/')) return true;
+  if (p === '/studio-canvas.html') return true; // Visual Page Editor canvas: blank, never a public page
   const last = p.split('/').pop() || '';
   const dot = last.lastIndexOf('.');
   if (dot <= 0) return false; // "/", "/about", "/admission-status" are pages

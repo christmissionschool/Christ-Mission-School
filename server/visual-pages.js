@@ -175,6 +175,27 @@ function composePage(parts, region, styles, extraHead = '') {
   return before + region + parts.after;
 }
 
+/** Short, human-readable change summary for the audit log (sizes, text and styled-element counts). */
+function changeSummary(prev, next) {
+  const text = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const kb = (h) => `${(Buffer.byteLength(String(h || '')) / 1024).toFixed(1)} KB`;
+  const styled = (st) => Object.keys(st || {}).length;
+  const sections = (h) => (String(h || '').match(/<section\b/gi) || []).length;
+  if (!prev) return `First edit of this page: ${kb(next.region)}, ${sections(next.region)} sections, ${styled(next.styles)} styled elements.`;
+  const parts = [];
+  if (prev.region === next.region) parts.push('content unchanged');
+  else {
+    const a = text(prev.region).split(' ').length;
+    const b = text(next.region).split(' ').length;
+    parts.push(`content ${kb(prev.region)} → ${kb(next.region)} (${b - a >= 0 ? '+' : ''}${b - a} words)`);
+    if (sections(prev.region) !== sections(next.region)) parts.push(`sections ${sections(prev.region)} → ${sections(next.region)}`);
+  }
+  const sa = JSON.stringify(prev.styles || {});
+  const sb = JSON.stringify(next.styles || {});
+  parts.push(sa === sb ? 'styles unchanged' : `styled elements ${styled(prev.styles)} → ${styled(next.styles)}`);
+  return parts.join('; ') + '.';
+}
+
 function createVisualPages({ store, auditLog }) {
   const all = () => store.getVisualPages() || {};
   const entry = (map, slug) => (Object.prototype.hasOwnProperty.call(map, slug) ? map[slug] : {});
@@ -341,9 +362,16 @@ function createVisualPages({ store, auditLog }) {
         });
       }
       const parts = splitPage(readPageFile(slug));
+      const before = e.draft || e.published || null;
       e.draft = { region: cleaned.value, styles: styles.value, baseHash: parts ? hash(parts.region) : null, updatedAt: new Date().toISOString(), updatedBy: actor(req) };
       map[slug] = e;
       store.saveVisualPages(map);
+      auditLog.record(req, {
+        action: 'Page Draft Saved (Visual Editor)',
+        module: 'content',
+        target: slug,
+        details: `Draft of the ${EDITABLE_PAGES[slug].title} page saved (not visible to visitors): ${changeSummary(before, e.draft)}`,
+      });
       res.json({ success: true, data: { ...pageInfo(slug, map), draftRegion: e.draft.region, draftStyles: e.draft.styles } });
     });
 
@@ -352,9 +380,18 @@ function createVisualPages({ store, auditLog }) {
       if (!slug) return;
       const map = all();
       const e = { ...entry(map, slug) };
+      const hadDraft = Boolean(e.draft);
       delete e.draft;
       map[slug] = e;
       store.saveVisualPages(map);
+      if (hadDraft) {
+        auditLog.record(req, {
+          action: 'Page Draft Discarded (Visual Editor)',
+          module: 'content',
+          target: slug,
+          details: `Unpublished draft of the ${EDITABLE_PAGES[slug].title} page was discarded.`,
+        });
+      }
       res.json({ success: true, data: pageInfo(slug, map) });
     });
 
@@ -378,6 +415,7 @@ function createVisualPages({ store, auditLog }) {
       const parts = splitPage(readPageFile(slug));
       if (!parts) return res.status(500).json({ success: false, message: 'This page file has an unexpected layout and cannot be published.' });
       const now = new Date().toISOString();
+      const previousPublished = e.published || null;
       const history = Array.isArray(e.history) ? [...e.history] : [];
       if (e.published) {
         history.unshift({ region: e.published.region, styles: e.published.styles || {}, version: e.published.version, publishedAt: e.published.publishedAt, publishedBy: e.published.publishedBy });
@@ -392,7 +430,7 @@ function createVisualPages({ store, auditLog }) {
         action: 'Page Published (Visual Editor)',
         module: 'content',
         target: slug,
-        details: `Published version ${e.published.version} of the ${EDITABLE_PAGES[slug].title} page.`,
+        details: `Published version ${e.published.version} of the ${EDITABLE_PAGES[slug].title} page: ${changeSummary(previousPublished, e.published)}`,
       });
       res.json({ success: true, data: { ...pageInfo(slug, map), publishedRegion: e.published.region, publishedStyles: e.published.styles } });
     });

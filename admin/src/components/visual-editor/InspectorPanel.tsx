@@ -80,7 +80,9 @@ interface Props {
 export function InspectorPanel(props: Props) {
   const { selection: sel } = props;
   if (!sel) return <EmptyInspector />;
-  return <ElementInspector key={sel.path + (sel.cmsId || '')} {...props} selection={sel} />;
+  // Keyed by position only: an element gets its data-cms-id on the first style change, and remounting then
+  // would drop focus from the field being typed in.
+  return <ElementInspector key={sel.path} {...props} selection={sel} />;
 }
 
 function EmptyInspector() {
