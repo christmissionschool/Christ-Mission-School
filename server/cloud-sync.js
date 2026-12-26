@@ -64,9 +64,17 @@ async function mapLimit(items, limit, fn) {
   await Promise.all(workers);
 }
 
-function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000, intervalMs = 30000 }) {
+function createCloudSync({
+  storageDir,
+  adapter,
+  log = console,
+  debounceMs = 1000,
+  intervalMs = 30000,
+  catchUpMs = 3 * 60 * 1000,
+  catchUpEveryMs = 15000,
+}) {
   const root = path.resolve(storageDir);
-  const remoteIndex = new Map(); // rel -> { key, size }
+  const remoteIndex = new Map(); // rel -> { key, size, updated }
   const localState = new Map(); // rel -> { mtimeMs, size, sha }
   const downloads = new Map(); // rel -> Promise<boolean>
   let ready = false;
@@ -76,6 +84,7 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
   let interval = null;
   let lastError = '';
   let lastSyncAt = null;
+  let catchUpTimer = null;
 
   function toRel(full) {
     const rel = path.relative(root, path.resolve(full)).split(path.sep).join('/');
@@ -104,7 +113,7 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     for (const o of objects) {
       const rel = relFromRemoteKey(o.key);
       if (!ROOTS.some((r) => rel.startsWith(`${r}/`))) continue;
-      remoteIndex.set(rel, { key: o.key, size: o.size || 0 });
+      remoteIndex.set(rel, { key: o.key, size: o.size || 0, updated: o.updated || null });
     }
     const eager = [...remoteIndex.keys()].filter((rel) => !isLazy(rel));
     await mapLimit(eager, 4, async (rel) => {
@@ -144,7 +153,67 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     const body = isLazy(rel) ? buf : zlib.gzipSync(buf);
     const type = isLazy(rel) ? MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream' : 'application/gzip';
     await adapter.upload(key, body, type);
-    remoteIndex.set(rel, { key, size: body.length });
+    // The bucket's new timestamp is not known until the next listing
+    remoteIndex.set(rel, { key, size: body.length, updated: null });
+  }
+
+  const sameStat = (rel, st) => {
+    const known = localState.get(rel);
+    return !!known && !!st && known.mtimeMs === st.mtimeMs && known.size === st.size;
+  };
+  const statOrNull = (rel) => {
+    try {
+      return fs.statSync(toFull(rel));
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * During a deploy Render keeps the previous server running for a short while after this one has
+   * restored the data, and copies anything saved there to the bucket when it stops. For the first
+   * minutes after starting, take those newer copies, so changes made on the previous server in that
+   * window are not lost when this server next saves the same file.
+   * A file this server has already changed is kept as it is (its own change wins).
+   */
+  async function pullRemoteChanges() {
+    const objects = await adapter.listAll();
+    let taken = 0;
+    for (const o of objects) {
+      const rel = relFromRemoteKey(o.key);
+      if (!ROOTS.some((r) => rel.startsWith(`${r}/`))) continue;
+      const known = remoteIndex.get(rel);
+      if (known && known.updated && o.updated && known.updated === o.updated) continue;
+      if (isLazy(rel)) {
+        remoteIndex.set(rel, { key: o.key, size: o.size || 0, updated: o.updated || null });
+        continue;
+      }
+      const before = statOrNull(rel);
+      if (before && !sameStat(rel, before)) continue; // changed here since the last copy: keep ours
+      let buf = await adapter.download(o.key);
+      if (o.key.endsWith('.gz')) buf = zlib.gunzipSync(buf);
+      const sha = sha256(buf);
+      const mine = localState.get(rel);
+      if (!(mine && mine.sha === sha)) {
+        const full = toFull(rel);
+        await fsp.mkdir(path.dirname(full), { recursive: true });
+        const tmp = `${full}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        await fsp.writeFile(tmp, buf);
+        // Check and replace in one step, so a save made by the server meanwhile is never overwritten
+        const now = statOrNull(rel);
+        if ((before && !sameStat(rel, now)) || (!before && now)) {
+          await fsp.rm(tmp, { force: true });
+          continue;
+        }
+        fs.renameSync(tmp, full);
+        const st = fs.statSync(full);
+        localState.set(rel, { mtimeMs: st.mtimeMs, size: st.size, sha });
+        taken++;
+        log.log(`[cloud] Took the newer copy of ${rel} saved by the previous server.`);
+      }
+      remoteIndex.set(rel, { key: o.key, size: o.size || 0, updated: o.updated || null });
+    }
+    return taken;
   }
 
   async function reconcileOnce() {
@@ -300,6 +369,18 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     }, intervalMs);
     if (interval.unref) interval.unref();
     schedule();
+    if (catchUpMs > 0) {
+      const until = Date.now() + catchUpMs;
+      catchUpTimer = setInterval(() => {
+        if (Date.now() >= until) {
+          clearInterval(catchUpTimer);
+          catchUpTimer = null;
+          return;
+        }
+        enqueue(pullRemoteChanges).catch((err) => log.warn('[cloud] Could not check for newer copies:', err.message));
+      }, catchUpEveryMs);
+      if (catchUpTimer.unref) catchUpTimer.unref();
+    }
   }
 
   async function flush() {
@@ -314,6 +395,8 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
   function stop() {
     if (interval) clearInterval(interval);
     interval = null;
+    if (catchUpTimer) clearInterval(catchUpTimer);
+    catchUpTimer = null;
     if (timer) clearTimeout(timer);
     timer = null;
   }
@@ -332,6 +415,7 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     enabled: true,
     restore,
     reconcile,
+    pullRemoteChanges,
     schedule,
     ensureLocal,
     ensureAllLocal,
@@ -393,7 +477,12 @@ function createSupabaseAdapter({ url, key, bucket }) {
             if (item.name === '.emptyFolderPlaceholder') continue;
             const k = prefix ? `${prefix}/${item.name}` : item.name;
             if (item.id === null || item.id === undefined) await walkDir(k);
-            else out.push({ key: k, size: (item.metadata && item.metadata.size) || 0 });
+            else
+              out.push({
+                key: k,
+                size: (item.metadata && item.metadata.size) || 0,
+                updated: item.updated_at || (item.metadata && item.metadata.lastModified) || null,
+              });
           }
           if (!data || data.length < 1000) break;
         }
@@ -433,7 +522,10 @@ function createFolderAdapter(dir) {
         for (const e of entries) {
           const k = prefix ? `${prefix}/${e.name}` : e.name;
           if (e.isDirectory()) await walkDir(k);
-          else out.push({ key: k, size: (await fsp.stat(full(k))).size });
+          else {
+            const st = await fsp.stat(full(k));
+            out.push({ key: k, size: st.size, updated: String(st.mtimeMs) });
+          }
         }
       };
       await walkDir('');
