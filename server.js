@@ -29,6 +29,8 @@ const retention = require('./server/retention');
 const { registerSmartAdminRoutes, createLedger } = require('./server/smart-admin');
 const { registerContentRoutes, cleanNewsPayload } = require('./server/content-admin');
 const images = require('./server/images');
+const { getCloudSync } = require('./server/cloud-sync');
+const cloudSync = getCloudSync(); // copies saved data to Supabase when configured (see server/boot.js)
 const { registerAdmissionEntryRoutes } = require('./server/admission-entry');
 
 
@@ -95,6 +97,7 @@ if (trustProxyEnv === 'false' || trustProxyEnv === '0') {
 }
 app.use(security.securityHeaders);
 app.use(cors(security.corsOptions()));
+app.use(cloudSync.middleware());
 
 const webhookRawVerify = (req, _res, buf) => {
   if (req.originalUrl && req.originalUrl.toLowerCase().startsWith('/api/webhooks/') && !req.rawBody) {
@@ -977,9 +980,11 @@ app.get('/api/admin/admissions/confirmed/:id', requireAdmissionsView, (req, res)
 });
 
 // Uploaded application documents are private: only signed-in admissions staff can open them
-app.get('/api/admin/admissions/:id/documents/:docId', requireAdmissionsView, (req, res) => {
+app.get('/api/admin/admissions/:id/documents/:docId', requireAdmissionsView, async (req, res) => {
   const a = store.getAdmissions().find((x) => String(x.id) === String(req.params.id));
   const doc = a && Array.isArray(a.documents) ? a.documents.find((d) => d && d.id === req.params.docId) : null;
+  const candidate = doc ? admissionsEngine.documentCandidatePath(DATA_DIR, a.id, doc) : null;
+  if (candidate) await cloudSync.ensureLocal(candidate);
   const file = doc ? admissionsEngine.documentFilePath(DATA_DIR, a.id, doc) : null;
   if (!file) return res.status(404).json({ success: false, message: 'This document file was not found.' });
   const safeName = String(doc.fileName || doc.storedName).replace(/[^\w.\- ]+/g, '_').slice(0, 120);
@@ -2463,6 +2468,7 @@ function removeLocalUpload(asset) {
   if (asset && asset.url && asset.url.startsWith('/uploads/')) {
     if (images.urlInUse(store, asset.url)) return;
     const filePath = path.join(UPLOADS_DIR, path.basename(asset.url));
+    cloudSync.forget(filePath);
     if (fs.existsSync(filePath)) {
       try {
         fs.unlinkSync(filePath);
@@ -3670,6 +3676,21 @@ app.use((req, res, next) => {
   const norm = decoded.replace(/\/+/g, '/').toLowerCase();
   if (norm === '/admin-dashboard.html' || norm === '/admin-login.html') {
     return res.redirect(302, '/admin');
+  }
+  next();
+});
+
+// After a restart, uploaded files are fetched from the Supabase copy the first time they are opened
+app.use('/uploads', async (req, _res, next) => {
+  if (cloudSync.enabled && (req.method === 'GET' || req.method === 'HEAD')) {
+    let rel = '';
+    try {
+      rel = decodeURIComponent(req.path);
+    } catch {
+      return next();
+    }
+    const full = path.resolve(UPLOADS_DIR, '.' + path.posix.normalize('/' + rel));
+    if (full.startsWith(UPLOADS_DIR + path.sep)) await cloudSync.ensureLocal(full);
   }
   next();
 });

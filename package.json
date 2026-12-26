@@ -4,7 +4,7 @@
   "description": "A premium, responsive, faith-based school website homepage built with vanilla HTML, CSS, and JavaScript — no build step required.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node server/boot.js",
     "dev": "node --watch server.js",
     "dev:admin": "npm --prefix admin run dev",
     "build:admin": "npm --prefix admin run build",
@@ -16,6 +16,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "axios": "^1.16.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

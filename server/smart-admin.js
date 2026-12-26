@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { getCloudSync } = require('./cloud-sync');
 const crypto = require('crypto');
 const security = require('./security');
 
@@ -304,6 +305,7 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     store.saveCareers(list.filter((c) => c.id !== req.params.id));
     if (target.resume && target.resume.storedFile) {
       const f = path.join(RESUME_DIR, path.basename(target.resume.storedFile));
+      getCloudSync().forget(f);
       try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch { /* keep going */ }
     }
     if (auditLog) {
@@ -312,12 +314,13 @@ function registerSmartAdminRoutes(app, { store, requireSuperAdmin, makeAuditEntr
     res.json({ success: true });
   });
 
-  app.get('/api/admin/careers/:id/resume', requireSuperAdmin, (req, res) => {
+  app.get('/api/admin/careers/:id/resume', requireSuperAdmin, async (req, res) => {
     const item = store.getCareers().find((c) => c.id === req.params.id);
     if (!item || !item.resume || !item.resume.storedFile) {
       return res.status(404).json({ success: false, message: 'No resume file stored for this application.' });
     }
     const f = path.join(RESUME_DIR, path.basename(item.resume.storedFile));
+    await getCloudSync().ensureLocal(f);
     if (!fs.existsSync(f)) return res.status(404).json({ success: false, message: 'Resume file missing.' });
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Type', item.resume.mime || 'application/octet-stream');

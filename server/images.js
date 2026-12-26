@@ -3,6 +3,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { getCloudSync } = require('./cloud-sync');
 const sharp = require('sharp');
 
 const MAX_EDGE = 1920; // longest side in pixels after resizing
@@ -59,6 +60,7 @@ function urlInUse(store, url, { skipMediaId, skipNewsId, skipLifeId } = {}) {
 function deleteUpload(uploadsDir, url) {
   const full = uploadPath(uploadsDir, url);
   if (!full) return false;
+  getCloudSync().forget(full);
   try {
     fs.unlinkSync(full);
     return true;

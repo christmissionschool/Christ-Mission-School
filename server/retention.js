@@ -9,6 +9,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { getCloudSync } = require('./cloud-sync');
 const admissionsEngine = require('./admissions-engine');
 
 const AUDIT_LOG_RETENTION_MONTHS = 6;
@@ -91,6 +92,7 @@ function removePrivateAdmissionDocs(dataDir, appId, adm, uploadsDir) {
     const safe = String(appId).replace(/[^A-Za-z0-9-_]/g, '');
     if (safe) {
       const dir = path.join(dataDir, 'admission-docs', safe);
+      getCloudSync().forget(dir); // also the cloud copy, even if never downloaded since the last restart
       try {
         if (fs.existsSync(dir)) {
           fs.rmSync(dir, { recursive: true, force: true });
@@ -113,6 +115,7 @@ function removePrivateAdmissionDocs(dataDir, appId, adm, uploadsDir) {
       // Only delete per-application passport photos, never shared site assets
       if (!/^(student-photo|father-photo|mother-photo)-/.test(base)) continue;
       const filePath = path.join(uploadsDir, base);
+      getCloudSync().forget(filePath);
       try {
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
       } catch {

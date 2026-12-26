@@ -42,6 +42,27 @@ npx serve .
 
 Then visit `http://localhost:8080`.
 
+## Saved data and Supabase
+
+The server saves its data as files in `data/` and `uploads/` (under `STORAGE_DIR` when set).
+Render's free plan wipes that disk on every deploy, restart and sleep, so in production the files
+are also kept in a private Supabase Storage bucket (`server/cloud-sync.js`, started by `server/boot.js`):
+
+- before the server starts, the data files are downloaded from the bucket; if that fails the server
+  does not start, so empty data can never overwrite the cloud copy;
+- about a second after each change, changed files are uploaded and deleted files are removed;
+- uploaded images, admission documents and resumes are downloaded only when someone opens them.
+
+Set these on the Render service:
+
+| Variable | Value |
+|---|---|
+| `SUPABASE_URL` | the project URL, e.g. `https://<project-ref>.supabase.co` |
+| `SUPABASE_SECRET_KEY` | the project's secret key (Supabase → Project Settings → API Keys). Never put it in the code or the website. |
+| `SUPABASE_BUCKET` | optional, default `cms-storage` (created automatically as a private bucket) |
+
+Without `SUPABASE_URL` and `SUPABASE_SECRET_KEY` the server runs exactly as before, using only its own disk.
+
 ## Customization
 
 - **Colors / typography** are defined as CSS custom properties at the top of
