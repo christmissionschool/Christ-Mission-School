@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Building2, ExternalLink, FileText, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
-import { settingsApi } from '../services/api';
+import { Building2, DatabaseBackup, ExternalLink, FileText, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
+import { backupApi, settingsApi } from '../services/api';
 import type { SiteSettings } from '../types';
 import { useToast } from '../context/ToastContext';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
@@ -27,6 +27,19 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
   const [confirmHideAdmissions, setConfirmHideAdmissions] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+
+  async function downloadBackup() {
+    setBackingUp(true);
+    try {
+      const { fileName, files } = await backupApi.download();
+      notify('Backup downloaded', `${fileName} (${files} files). Keep it somewhere private and safe.`, 'success');
+    } catch (err) {
+      notify('Backup failed', err instanceof Error ? err.message : 'Please try again.', 'error');
+    } finally {
+      setBackingUp(false);
+    }
+  }
 
   function loadSettings() {
     setLoadError('');
@@ -324,6 +337,28 @@ export function SettingsPage() {
               {label}
             </label>
           ))}
+        </div>
+      </section>
+
+      {/* Full backup */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1E3A5F] mb-2">
+          <DatabaseBackup className="h-4 w-4 text-[#D4AF37]" /> Full backup
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-xl text-xs text-slate-600">
+            Downloads one zip file with everything the website has saved: admissions and their documents, payments,
+            job applications, messages, staff accounts, settings, news, pages and uploaded images. It contains personal
+            details, so keep it private. Download one regularly, for example every week, and store it somewhere safe.
+          </p>
+          <button
+            type="button"
+            disabled={backingUp}
+            onClick={downloadBackup}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            <DatabaseBackup className="h-3.5 w-3.5 text-[#D4AF37]" /> {backingUp ? 'Preparing backup…' : 'Download full backup'}
+          </button>
         </div>
       </section>
 
