@@ -44,4 +44,10 @@ fs.writeFileSync(
 </html>
 `
 );
-console.log(`Copied ${files.length} files + assets/ to vercel-public/`);
+// Blank page the Visual Page Editor writes its editing canvas into (served by Render too, at the same path).
+// It must exist on this domain: the admin opened at www.…/admin loads it from here, not from Render.
+fs.writeFileSync(
+  path.join(out, 'studio-canvas.html'),
+  '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Studio canvas</title></head><body></body></html>'
+);
+console.log(`Copied ${files.length} files + assets/ + studio canvas to vercel-public/`);

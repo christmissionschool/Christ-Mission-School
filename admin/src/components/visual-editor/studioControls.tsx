@@ -1,5 +1,5 @@
 /** Small dark-theme controls for the Styling Studio inspector. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
 
 export const ui = {
@@ -75,7 +75,11 @@ export function SmartInput({
 }) {
   const [text, setText] = useState(value);
   const [bad, setBad] = useState(false);
+  // While the field has focus, what the person types wins: live commits come back as `value` ("2" -> "2px")
+  // and must not be written into the field mid-typing. Outside changes (undo, another element) apply otherwise.
+  const focused = useRef(false);
   useEffect(() => {
+    if (focused.current) return;
     setText(value);
     setBad(false);
   }, [value]);
@@ -86,6 +90,7 @@ export function SmartInput({
       return;
     }
     setBad(false);
+    if (final) setText(v); // tidy the text once typing is done ("22" -> "22px")
     if (v !== value) onCommit(v);
   };
   return (
@@ -97,7 +102,13 @@ export function SmartInput({
         setText(e.target.value);
         commit(e.target.value, false);
       }}
-      onBlur={(e) => commit(e.target.value, true)}
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={(e) => {
+        focused.current = false;
+        commit(e.target.value, true);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit((e.target as HTMLInputElement).value, true);
       }}

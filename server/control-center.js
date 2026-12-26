@@ -516,6 +516,7 @@ function isMaintenanceExempt(rawPath) {
   if (p === '/admin' || p.startsWith('/admin/')) return true;
   if (p === '/login' || p.startsWith('/login/')) return true;
   if (p.startsWith('/uploads/') || p.startsWith('/assets/')) return true;
+  if (p === '/studio-canvas.html') return true; // Visual Page Editor canvas (same rule in middleware.ts)
   // Static files (CSS, JS, images, fonts, favicon …): anything with an extension other than .html
   const ext = path.extname(p);
   return Boolean(ext) && ext !== '.html' && ext !== '.htm';
