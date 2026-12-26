@@ -426,12 +426,12 @@ function maintenancePage(s) {
 }
 
 /** Shown instead of the admission form page while the Super Admin has hidden it. */
-function admissionsClosedPage(s) {
+function admissionsClosedPage(s, message) {
   return noticePage(s, {
     title: 'Admissions Closed',
     badge: 'Admissions',
     heading: 'Admissions Are Currently Closed',
-    message: (s.admissionsPage && s.admissionsPage.message) || 'Admissions are currently closed.',
+    message: message || (s.admissionsPage && s.admissionsPage.message) || 'Admissions are currently closed.',
     extraHtml:
       '<div class="actions"><a class="btn btn--gold" href="/">Go to the home page</a>' +
       '<a class="btn btn--ghost" href="/admission-status">Track an existing application</a></div>',
@@ -449,14 +449,14 @@ function sendMaintenance(res, s) {
   res.type('html').send(maintenancePage(s));
 }
 
-function sendAdmissionsClosed(res, s) {
+function sendAdmissionsClosed(res, s, message) {
   res.status(200);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
   res.setHeader('X-Admissions-Page', 'hidden');
-  res.type('html').send(admissionsClosedPage(s));
+  res.type('html').send(admissionsClosedPage(s, message));
 }
 
 /**
@@ -471,6 +471,24 @@ function admissionsState(s) {
     if (s.admissionsBanner.status === 'Waitlist') return 'waitlist';
   }
   return 'open';
+}
+
+/**
+ * Why the admission form page is closed right now, or null when it is open. Checks Site Settings first, then the
+ * Admission Form Editor's published session (status "closed", or today outside its start/closing dates).
+ * getFormWindow() returns { closed, message } for the editor's session.
+ */
+function admissionsClosedReason(s, getFormWindow) {
+  if (admissionsState(s) === 'closed') return { message: s.admissionsPage.message };
+  if (typeof getFormWindow === 'function') {
+    try {
+      const w = getFormWindow();
+      if (w && w.closed) return { message: w.message || s.admissionsPage.message };
+    } catch {
+      /* a broken form config must not take the page down: treat as open */
+    }
+  }
+  return null;
 }
 
 /** The public admission form page (the status tracker and payment page stay open for existing applicants). */
@@ -508,7 +526,7 @@ function isMaintenanceExempt(rawPath) {
  * On the production domain, Vercel serves the pages, and middleware.ts runs the same check
  * through GET /api/public/maintenance-check (see registerMaintenanceCheck below).
  */
-function maintenanceGate(settingsStore) {
+function maintenanceGate(settingsStore, { getFormWindow } = {}) {
   return (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     if (isMaintenanceExempt(req.path)) return next();
@@ -516,7 +534,10 @@ function maintenanceGate(settingsStore) {
     if (/^Render\//i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
     if (s.maintenance.enabled) return sendMaintenance(res, s); // everyone, signed-in admins included
-    if (admissionsState(s) === 'closed' && isAdmissionsPagePath(req.path)) return sendAdmissionsClosed(res, s);
+    if (isAdmissionsPagePath(req.path)) {
+      const why = admissionsClosedReason(s, getFormWindow);
+      if (why) return sendAdmissionsClosed(res, s, why.message);
+    }
     next();
   };
 }
@@ -526,14 +547,17 @@ function maintenanceGate(settingsStore) {
  * 204 = show the normal page; 503 + HTML = maintenance page; 200 + HTML with X-Admissions-Page: hidden = admissions closed page.
  * Never cached.
  */
-function registerMaintenanceCheck(app, settingsStore) {
+function registerMaintenanceCheck(app, settingsStore, { getFormWindow } = {}) {
   app.get('/api/public/maintenance-check', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const s = settingsStore.get();
     if (s.maintenance.enabled) return sendMaintenance(res, s);
     // ?path= tells which public page the visitor asked for (sent by middleware.ts)
     const asked = typeof req.query.path === 'string' ? req.query.path.slice(0, 300) : '';
-    if (admissionsState(s) === 'closed' && isAdmissionsPagePath(asked)) return sendAdmissionsClosed(res, s);
+    if (isAdmissionsPagePath(asked)) {
+      const why = admissionsClosedReason(s, getFormWindow);
+      if (why) return sendAdmissionsClosed(res, s, why.message);
+    }
     res.status(204).end();
   });
 }
@@ -555,5 +579,6 @@ module.exports = {
   maintenancePage,
   admissionsClosedPage,
   admissionsState,
+  admissionsClosedReason,
   isAdmissionsPagePath,
 };

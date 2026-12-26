@@ -125,6 +125,29 @@ export function AdmissionFormEditorPage() {
     setDirty(true);
   }
 
+  async function handleWindowStatusLive(status: AdmissionFormSession['window']['status']) {
+    if (!draft) return;
+    try {
+      const updatedStore = await admissionFormApi.setWindowStatus(draft.id, status, draft.window.closedBannerMessage);
+      setStore(updatedStore);
+      const refreshed = updatedStore.sessions.find((s) => s.id === draft.id);
+      setDraft((prev) =>
+        prev && refreshed
+          ? { ...prev, window: { ...prev.window, status: refreshed.window.status }, lastSavedAt: refreshed.lastSavedAt }
+          : prev
+      );
+      notify(
+        status === 'closed' ? 'Admissions CLOSED on the website' : status === 'waitlist' ? 'Admissions set to WAITLIST' : 'Admissions OPEN on the website',
+        status === 'closed'
+          ? 'Visitors to the Admissions page now see “Admissions Are Currently Closed”, and new applications are refused.'
+          : 'The public Admissions page shows the application form again.',
+        status === 'closed' ? 'info' : 'success'
+      );
+    } catch (err) {
+      notify('Could not change admissions status', err instanceof Error ? err.message : 'Please try again.', 'error');
+    }
+  }
+
   async function handleQuickPaymentToggle(nextEnabled: boolean) {
     if (!draft) return;
     setTogglingPayment(true);
@@ -639,6 +662,7 @@ export function AdmissionFormEditorPage() {
                 isActiveSession={isActiveSession}
                 onChange={updateDraft}
                 onActivateSession={handleActivateSession}
+                onWindowStatusLive={handleWindowStatusLive}
               />
             )}
             {activeTab === 'grades' && (

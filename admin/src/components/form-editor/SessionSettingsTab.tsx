@@ -17,6 +17,8 @@ interface SessionSettingsTabProps {
   isActiveSession: boolean;
   onChange: (next: AdmissionFormSession) => void;
   onActivateSession: () => void;
+  /** Applies Open / Waitlist / Closed to the live public site at once. */
+  onWindowStatusLive?: (status: AdmissionWindowStatus) => void | Promise<void>;
 }
 
 export function SessionSettingsTab({
@@ -24,6 +26,7 @@ export function SessionSettingsTab({
   isActiveSession,
   onChange,
   onActivateSession,
+  onWindowStatusLive,
 }: SessionSettingsTabProps) {
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
@@ -48,6 +51,10 @@ export function SessionSettingsTab({
   function requestWindowStatus(nextStatus: AdmissionWindowStatus) {
     if (nextStatus === 'closed' && session.window.status !== 'closed') {
       setConfirmCloseOpen(true);
+      return;
+    }
+    if (onWindowStatusLive) {
+      void onWindowStatusLive(nextStatus);
       return;
     }
     onChange({
@@ -175,7 +182,7 @@ export function SessionSettingsTab({
               {
                 value: 'closed' as const,
                 title: 'Admissions Closed',
-                desc: 'Hides form and displays Closed Banner.',
+                desc: 'Public Admissions page shows “Admissions Are Currently Closed”. Applies to the website at once.',
                 icon: Lock,
                 activeCls: 'border-rose-500 bg-rose-50/70 text-rose-900',
               },
@@ -359,11 +366,12 @@ export function SessionSettingsTab({
       <ConfirmModal
         open={confirmCloseOpen}
         title="Close Admissions for This Session?"
-        description={`Switching "${session.academicYear}" to Admissions Closed will hide the public application form once published and show the Closed Banner instead.`}
+        description={`Switching "${session.academicYear}" to Admissions Closed immediately replaces the public Admissions page with “Admissions Are Currently Closed” and stops new applications.`}
         confirmLabel="Set to Closed"
         destructive
         onConfirm={() => {
-          onChange({ ...session, window: { ...session.window, status: 'closed' } });
+          if (onWindowStatusLive) void onWindowStatusLive('closed');
+          else onChange({ ...session, window: { ...session.window, status: 'closed' } });
           setConfirmCloseOpen(false);
         }}
         onCancel={() => setConfirmCloseOpen(false)}
