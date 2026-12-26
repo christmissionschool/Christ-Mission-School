@@ -109,8 +109,8 @@ export function SettingsPage() {
                 Maintenance mode is {maintenanceOn ? <span className="text-rose-700">ON</span> : 'off'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-600 max-w-xl">
-                While on, visitors see a short “back soon” notice instead of the public pages. The admin console keeps working, and you can still
-                preview the site while signed in.
+                While on, every public page shows “Our Website Is Under Maintenance” — to everyone, including you. The admin console keeps
+                working, so you can sign in here and turn it off at any time.
               </p>
             </div>
           </div>
