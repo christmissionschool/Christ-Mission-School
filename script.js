@@ -1222,6 +1222,17 @@
       .then(function (cfg) {
         if (!cfg || !cfg.success) return;
 
+        // 0. Admission form page hidden by the Super Admin: remove links and buttons that lead to it
+        //    (the page itself shows an "Admissions closed" notice; admission-status stays linked)
+        if (cfg.settings && cfg.settings.admissionsPage && cfg.settings.admissionsPage.enabled === false) {
+          document.querySelectorAll('a[href]').forEach(function (a) {
+            var href = (a.getAttribute("href") || "").split("#")[0].split("?")[0].replace(/^\.?\//, "").toLowerCase();
+            if (href !== "admissions.html" && href !== "admissions") return;
+            var li = a.parentElement && a.parentElement.tagName === "LI" && a.parentElement.querySelectorAll("a").length === 1 ? a.parentElement : null;
+            (li || a).style.display = "none";
+          });
+        }
+
         // 1. Pinned Top News Ticker
         if (Array.isArray(cfg.tickerNews) && cfg.tickerNews.length > 0 && !document.getElementById("cmsNewsTicker")) {
           var ticker = document.createElement("div");

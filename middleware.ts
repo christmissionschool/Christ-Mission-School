@@ -1,5 +1,5 @@
 /**
- * Vercel Routing Middleware — Maintenance Mode for the public website.
+ * Vercel Routing Middleware — Maintenance Mode and the Admissions page switch for the public website.
  *
  * Why this exists: on www.christmissionschool.com the public pages are static files served by Vercel's CDN,
  * so the Express maintenance gate on Render never sees those requests. Routing Middleware runs BEFORE
@@ -9,6 +9,7 @@
  * maintenance.enabled) at GET /api/public/maintenance-check:
  *   204 -> continue and serve the normal page
  *   503 -> serve the standalone "Site Under Maintenance" page with status 503 and Cache-Control: no-store
+ *   200 + X-Admissions-Page: hidden -> the admission form page is hidden: serve the "Admissions closed" page
  * Nothing is cached here, so turning the toggle on or off in Site Settings takes effect on the next request.
  *
  * Never blocked: /admin (Super Admin / Admin portal and its login), /login, /api (auth, site settings and every
@@ -71,7 +72,7 @@ export default async function middleware(request: Request): Promise<Response> {
 
   let res: Response;
   try {
-    res = await fetch(`${backend}/api/public/maintenance-check`, {
+    res = await fetch(`${backend}/api/public/maintenance-check?path=${encodeURIComponent(url.pathname)}`, {
       headers,
       cache: 'no-store',
       redirect: 'manual',
@@ -80,6 +81,23 @@ export default async function middleware(request: Request): Promise<Response> {
   } catch (err) {
     console.warn('[maintenance] check failed, serving the normal site:', (err as Error).message);
     return continueRequest('unreachable');
+  }
+
+  // Admissions page hidden by the Super Admin: serve the "Admissions closed" page in its place
+  if (res.status === 200 && res.headers.get('x-admissions-page') === 'hidden') {
+    const closedHtml = await res.text();
+    return new Response(request.method === 'HEAD' ? null : closedHtml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'CDN-Cache-Control': 'no-store',
+        'Vercel-CDN-Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex',
+        'X-Maintenance': 'off',
+        'X-Admissions-Page': 'hidden',
+      },
+    });
   }
 
   if (res.status !== 503) return continueRequest(res.status === 204 ? 'off' : `unexpected-${res.status}`);

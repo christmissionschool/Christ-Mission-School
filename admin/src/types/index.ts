@@ -697,6 +697,11 @@ export interface SiteSettings {
     status: 'Open' | 'Waitlist' | 'Closed';
     text: string;
   };
+  /** Show or hide the public admission form page (admissions.html). */
+  admissionsPage: {
+    enabled: boolean;
+    message: string;
+  };
   notificationEmail: string;
   sections: {
     homeNews: boolean;
