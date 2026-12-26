@@ -334,40 +334,128 @@ function publicSettings(s) {
   };
 }
 
-function maintenancePage(s) {
-  const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(s.school.name)} — Back soon</title><link rel="icon" href="/favicon.ico">
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1a3a;color:#f6efe2;font:16px/1.6 system-ui,Segoe UI,sans-serif;padding:24px}
-main{max-width:560px;text-align:center}h1{font-family:Georgia,serif;font-weight:500;font-size:34px;margin:12px 0}p{opacity:.88}
-img{width:88px;height:88px;border-radius:50%}a{color:#d4a24c}</style></head><body><main>
-<img src="/assets/cms-logo.png" alt=""><h1>We'll be back soon</h1><p>${esc(s.maintenance.message)}</p>
-<p>${esc(s.school.phone)} · <a href="mailto:${esc(s.school.email)}">${esc(s.school.email)}</a></p></main></body></html>`;
+/** Escape text for safe use inside HTML. */
+function escHtml(v) {
+  return String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 /**
- * Maintenance gate: while enabled, public HTML pages return a friendly 503 page.
- * The admin app, APIs, uploads and static assets keep working; signed-in admins still see the site.
+ * Standalone "Site Under Maintenance" page. It deliberately has no site navbar, footer or script.js,
+ * and uses only inline CSS plus /assets/cms-logo.* (assets are never blocked), so it renders on its own.
+ */
+function maintenancePage(s) {
+  const school = s.school || {};
+  const tel = String(school.phone || '').replace(/[^\d+]/g, '');
+  const contact = [
+    school.phone ? `<a href="tel:${escHtml(tel)}">${escHtml(school.phone)}</a>` : '',
+    school.email ? `<a href="mailto:${escHtml(school.email)}">${escHtml(school.email)}</a>` : '',
+  ].filter(Boolean).join('<span class="dot" aria-hidden="true">·</span>');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Site Under Maintenance — ${escHtml(school.name || 'Christ Mission School')}</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--navy:#0B1B3E;--navy-deep:#07142E;--gold:#D4A24C;--gold-light:#E8C079;--beige:#F5EFE0}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;
+background:radial-gradient(1200px 600px at 50% -10%,#16295a 0%,var(--navy) 45%,var(--navy-deep) 100%);
+color:var(--beige);font:16px/1.65 "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:center}
+.card{width:100%;max-width:600px;padding:44px 32px;border:1px solid rgba(212,162,76,.35);border-radius:24px;
+background:rgba(255,255,255,.04);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.logo{width:96px;height:96px;border-radius:50%;object-fit:contain;background:#fff;padding:6px;box-shadow:0 0 0 4px rgba(212,162,76,.4)}
+.badge{display:inline-block;margin:22px 0 6px;padding:4px 14px;border-radius:999px;border:1px solid rgba(212,162,76,.55);
+color:var(--gold-light);font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
+h1{margin:10px 0 14px;font-family:"Cormorant Garamond","Playfair Display",Georgia,serif;font-weight:600;font-size:clamp(32px,6vw,44px);line-height:1.15;color:#fff}
+.rule{width:64px;height:2px;margin:0 auto 18px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+p{margin:0 0 14px;opacity:.9}
+.contact{margin-top:22px;font-weight:500}
+.contact a{color:var(--gold-light);text-decoration:none}
+.contact a:hover{text-decoration:underline}
+.dot{margin:0 10px;opacity:.6}
+.school{margin-top:26px;font-size:13px;opacity:.65}
+@media (max-width:480px){.card{padding:36px 20px}.dot{display:block;height:0;overflow:hidden}}
+</style>
+</head>
+<body>
+<main class="card" role="main">
+<img class="logo" src="/assets/cms-logo.webp" alt="${escHtml(school.name || 'Christ Mission School')} logo" width="96" height="96" onerror="this.onerror=null;this.src='/assets/cms-logo.png'">
+<div class="badge">Scheduled maintenance</div>
+<h1>Site Under Maintenance</h1>
+<div class="rule" aria-hidden="true"></div>
+<p>${escHtml((s.maintenance && s.maintenance.message) || 'Our website is being updated and will be back shortly.')}</p>
+<p>Thank you for your patience. Please check back soon.</p>
+${contact ? `<p class="contact">${contact}</p>` : ''}
+<p class="school">${escHtml(school.name || 'Christ Mission School')}${school.address ? ` — ${escHtml(school.address)}` : ''}</p>
+</main>
+</body>
+</html>`;
+}
+
+/** Headers for the maintenance response: 503, never cached by browsers or CDNs. */
+function sendMaintenance(res, s) {
+  res.status(503);
+  res.setHeader('Retry-After', '600');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  res.type('html').send(maintenancePage(s));
+}
+
+/** Paths that must keep working while maintenance mode is on (admin portal, APIs, uploads, static assets). */
+function isMaintenanceExempt(rawPath) {
+  let decoded = rawPath || '/';
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    /* keep raw path */
+  }
+  const p = decoded.replace(/\/+/g, '/').toLowerCase();
+  if (p === '/api' || p.startsWith('/api/')) return true;
+  if (p === '/admin' || p.startsWith('/admin/')) return true;
+  if (p === '/login' || p.startsWith('/login/')) return true;
+  if (p.startsWith('/uploads/') || p.startsWith('/assets/')) return true;
+  // Static files (CSS, JS, images, fonts, favicon …): anything with an extension other than .html
+  const ext = path.extname(p);
+  return Boolean(ext) && ext !== '.html' && ext !== '.htm';
+}
+
+/**
+ * Maintenance gate for requests that reach this Node server directly (Render URL, local dev).
+ * On the production domain, Vercel serves the pages, and middleware.ts runs the same check
+ * through GET /api/public/maintenance-check (see registerMaintenanceCheck below).
+ * Signed-in admins still see the real site so they can preview it.
  */
 function maintenanceGate(settingsStore, resolveUser) {
   return (req, res, next) => {
-    if (req.method !== 'GET') return next();
-    let decoded = req.path || '/';
-    try {
-      decoded = decodeURIComponent(decoded);
-    } catch {
-      /* keep raw path */
-    }
-    const p = decoded.replace(/\/+/g, '/').toLowerCase();
-    if (p.startsWith('/api') || p.startsWith('/admin') || p.startsWith('/uploads') || p.startsWith('/assets')) return next();
-    const isPage = p === '/' || p.endsWith('.html') || p === '/admission-status' || !path.extname(p);
-    if (!isPage) return next();
-    const s = settingsStore.get();
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (isMaintenanceExempt(req.path)) return next();
+    const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
     if (!s.maintenance.enabled) return next();
     if (resolveUser(req)) return next();
-    res.status(503).setHeader('Retry-After', '3600');
-    res.type('html').send(maintenancePage(s));
+    sendMaintenance(res, s);
   };
+}
+
+/**
+ * GET /api/public/maintenance-check — called by Vercel Routing Middleware (middleware.ts) for every public page.
+ * 204 = show the normal site; 503 + HTML = show this maintenance page instead. Never cached.
+ */
+function registerMaintenanceCheck(app, settingsStore, resolveUser) {
+  app.get('/api/public/maintenance-check', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const s = settingsStore.get();
+    if (!s.maintenance.enabled || resolveUser(req)) return res.status(204).end();
+    sendMaintenance(res, s);
+  });
 }
 
 module.exports = {
@@ -382,4 +470,7 @@ module.exports = {
   cleanSettings,
   publicSettings,
   maintenanceGate,
+  registerMaintenanceCheck,
+  isMaintenanceExempt,
+  maintenancePage,
 };

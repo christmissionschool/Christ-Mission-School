@@ -18,6 +18,7 @@ const {
   cleanSettings,
   publicSettings,
   maintenanceGate,
+  registerMaintenanceCheck,
 } = require('./server/control-center');
 const admissionsEngine = require('./server/admissions-engine');
 const retention = require('./server/retention');
@@ -367,7 +368,11 @@ function publicUser(u) {
   return clean ? { ...clean, permissions: effectivePermissions(u) } : null;
 }
 
-// While maintenance mode is on, public pages show a friendly notice (admins still see the site)
+// Maintenance mode. The flag is settings.json -> maintenance.enabled, read from disk on every request.
+// 1) Vercel (production domain) asks /api/public/maintenance-check from middleware.ts before serving any page.
+// 2) Requests that reach this server directly go through maintenanceGate.
+// Admin portal, /api, /uploads, /assets and static files are never blocked; signed-in admins still see the site.
+registerMaintenanceCheck(app, settingsStore, resolveLiveUserFromReq);
 app.use(maintenanceGate(settingsStore, resolveLiveUserFromReq));
 
 function makeAuditEntry(actor, action, details) {
