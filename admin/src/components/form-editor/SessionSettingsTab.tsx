@@ -182,7 +182,7 @@ export function SessionSettingsTab({
               {
                 value: 'closed' as const,
                 title: 'Admissions Closed',
-                desc: 'Public Admissions page shows “Admissions Are Currently Closed”. Applies to the website at once.',
+                desc: 'The Admissions page stays, with “Admissions Are Currently Closed” in place of the form. Applies at once.',
                 icon: Lock,
                 activeCls: 'border-rose-500 bg-rose-50/70 text-rose-900',
               },
@@ -366,7 +366,7 @@ export function SessionSettingsTab({
       <ConfirmModal
         open={confirmCloseOpen}
         title="Close Admissions for This Session?"
-        description={`Switching "${session.academicYear}" to Admissions Closed immediately replaces the public Admissions page with “Admissions Are Currently Closed” and stops new applications.`}
+        description={`Switching "${session.academicYear}" to Admissions Closed immediately shows “Admissions Are Currently Closed” on the public Admissions page in place of the form, and stops new applications.`}
         confirmLabel="Set to Closed"
         destructive
         onConfirm={() => {

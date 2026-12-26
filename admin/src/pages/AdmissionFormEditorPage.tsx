@@ -139,7 +139,7 @@ export function AdmissionFormEditorPage() {
       notify(
         status === 'closed' ? 'Admissions CLOSED on the website' : status === 'waitlist' ? 'Admissions set to WAITLIST' : 'Admissions OPEN on the website',
         status === 'closed'
-          ? 'Visitors to the Admissions page now see “Admissions Are Currently Closed”, and new applications are refused.'
+          ? 'The Admissions page now shows “Admissions Are Currently Closed” in place of the form, and new applications are refused.'
           : 'The public Admissions page shows the application form again.',
         status === 'closed' ? 'info' : 'success'
       );
