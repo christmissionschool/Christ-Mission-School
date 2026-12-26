@@ -756,6 +756,11 @@ export interface GatewayTestResult {
   providerName?: string;
   displayName?: string;
   mode?: 'test' | 'live';
+  /** False when the test used unsaved form values: the saved connection status was not changed. */
+  persisted?: boolean;
+  /** True when the provider itself accepted the keys (Razorpay, Stripe, Cashfree). */
+  verifiedWithProvider?: boolean;
+  invalidCredentials?: boolean;
   checks: Array<{
     label: string;
     ok: boolean;
@@ -789,6 +794,8 @@ export interface GatewayEnvironmentView {
   credentialFields: GatewayCredentialFieldView[];
   hasWebhookSecret: boolean;
   maskedWebhookSecret: string;
+  /** Saved keys exist but can no longer be decrypted (the server's master key changed). */
+  credentialsUnreadable?: boolean;
   lastTestAt: string | null;
   lastTestOk: boolean | null;
   lastTestMessage: string;
@@ -862,6 +869,9 @@ export interface PaymentGatewayConfigView {
   credentialFields: GatewayCredentialFieldView[];
   hasWebhookSecret: boolean;
   maskedWebhookSecret: string;
+  credentialsUnreadable?: boolean;
+  /** Whether the public payment page can collect money through this gateway (Manual UPI only, today). */
+  publicCheckoutConnected?: boolean;
   environments: {
     test: GatewayEnvironmentView;
     live: GatewayEnvironmentView;
@@ -909,6 +919,7 @@ export interface PaymentGatewayDashboardData {
   fallbackGatewayId: string | null;
   encryptionAlgorithm: string;
   encryptionKeySource: 'env' | 'local-keystore';
+  encryptionKeyWarning?: string;
   cacheTtlSeconds: number;
   supportedCurrencies: GatewayCurrency[];
   gateways: PaymentGatewayConfigView[];

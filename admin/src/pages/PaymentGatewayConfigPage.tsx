@@ -133,6 +133,8 @@ export function PaymentGatewayConfigPage() {
   const [confirmLiveModal, setConfirmLiveModal] = useState(false);
   const [confirmDeleteModal, setConfirmDeleteModal] = useState(false);
   const [confirmLeaveModal, setConfirmLeaveModal] = useState(false);
+  const [confirmDeactivateModal, setConfirmDeactivateModal] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -189,12 +191,12 @@ export function PaymentGatewayConfigPage() {
       } else {
         setGateway(null);
       }
+      setLoadError('');
     } catch (err) {
-      notify(
-        'Failed to load gateway',
-        err instanceof Error ? err.message : 'Please return to integrations and retry.',
-        'error'
-      );
+      const msg = err instanceof Error ? err.message : 'Please return to integrations and retry.';
+      // A failed request is not the same as "this gateway does not exist": keep them apart
+      setLoadError(msg);
+      notify('Failed to load gateway', msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -283,6 +285,34 @@ export function PaymentGatewayConfigPage() {
     return (
       <div className="max-w-7xl mx-auto space-y-6">
         <TableSkeleton rows={6} />
+      </div>
+    );
+  }
+
+  if (!gateway && loadError) {
+    return (
+      <div className="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-xs space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+          <AlertTriangle className="h-6 w-6" />
+        </div>
+        <h2 className="font-display text-2xl font-bold text-[#1E3A5F]">Gateway settings could not be loaded</h2>
+        <p className="text-sm text-slate-500">{loadError}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadGateway()}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#142845] transition"
+          >
+            Try Again
+          </button>
+          <Link
+            to="/payment-gateway"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-5 py-2.5 text-xs font-bold text-[#1E3A5F] hover:bg-slate-50 transition"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Integrations
+          </Link>
+        </div>
       </div>
     );
   }
@@ -472,13 +502,14 @@ export function PaymentGatewayConfigPage() {
       const result = await gatewayApi.testConnection(gateway.id, buildPayload());
       setTestResult(result);
       notify(
-        result.ok ? 'Connection Verified!' : 'Connection Check Failed',
-        result.summary ||
-          (result.ok
-            ? `${gateway.displayName} credentials verified successfully.`
-            : 'Please review the diagnostic checks.'),
+        result.ok ? (result.verifiedWithProvider ? 'Keys Accepted by Provider' : 'Checks Passed') : 'Connection Check Failed',
+        `${result.summary || (result.ok ? 'All checks passed.' : 'Please review the diagnostic checks.')}${
+          result.persisted === false ? ' This test used your unsaved changes, so the saved status was not changed. Save, then test again.' : ''
+        }`,
         result.ok ? 'success' : 'error'
       );
+      // The server keeps the saved status unchanged for tests of unsaved values: do not show a status it did not store
+      if (result.persisted === false) return;
       setGateway((prev) => {
         if (!prev) return prev;
         const mode = isTestMode ? 'test' : 'live';
@@ -541,7 +572,16 @@ export function PaymentGatewayConfigPage() {
     }
   }
 
-  async function handleTogglePrimary() {
+  function handleTogglePrimary() {
+    if (!gateway || switchingRole) return;
+    if (gateway.isActive && !isDirty) {
+      setConfirmDeactivateModal(true);
+      return;
+    }
+    void executeTogglePrimary();
+  }
+
+  async function executeTogglePrimary() {
     if (!gateway || switchingRole) return;
     if (isDirty) {
       setFormError('Save your unsaved configuration changes first before toggling gateway status.');
@@ -746,6 +786,26 @@ export function PaymentGatewayConfigPage() {
           </div>
         </div>
       </section>
+
+      {activeEnvView?.credentialsUnreadable && (
+        <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <p>
+            <b>The saved {isTestMode ? 'Test' : 'Live'} keys can no longer be read.</b> The server's encryption key
+            (PAYMENT_CONFIG_KEY) changed after they were saved. Restore the previous key on the server, or enter the keys
+            and webhook secret again below and save.
+          </p>
+        </div>
+      )}
+      {!isManualUpi && gateway.publicCheckoutConnected === false && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <p>
+            <b>The website's payment page does not use {gateway.displayName} yet.</b> You can save and test keys here, but
+            parents currently pay only by Manual UPI or at the school office, even if this gateway is active.
+          </p>
+        </div>
+      )}
 
       {formError && (
         <div
@@ -1855,6 +1915,21 @@ export function PaymentGatewayConfigPage() {
         onConfirm={() => {
           setConfirmLeaveModal(false);
           navigate('/payment-gateway');
+        }}
+      />
+
+      {/* Confirm turning off the primary gateway */}
+      <ConfirmModal
+        open={confirmDeactivateModal}
+        title={`Turn off ${gateway.displayName}?`}
+        description="It will stop being the primary payment gateway. Until you switch another gateway on, checkout uses only the fallback gateway, if one is set."
+        confirmLabel="Turn Off Gateway"
+        destructive
+        busy={switchingRole}
+        onCancel={() => setConfirmDeactivateModal(false)}
+        onConfirm={async () => {
+          setConfirmDeactivateModal(false);
+          await executeTogglePrimary();
         }}
       />
 

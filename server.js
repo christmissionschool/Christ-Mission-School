@@ -2765,6 +2765,16 @@ app.post('/api/admin/audit-log/cleanup', requireSuperAdmin, (req, res) => {
   });
 });
 
+// Payment settings change only through the admin app's JSON requests: refuse HTML-form posts (CSRF hardening)
+app.use('/api/admin/payment-gateways', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (req.method === 'DELETE' && !req.headers['content-length'] && !req.headers['transfer-encoding']) return next();
+  if (!req.is('application/json')) {
+    return res.status(415).json({ success: false, message: 'Payment gateway changes must be sent as JSON.' });
+  }
+  next();
+});
+
 app.get('/api/admin/payment-gateways', requireSuperAdmin, (req, res) => {
   const origin = getRequestOrigin(req);
   const dashboard = gatewayEngine.getAdminDashboard(origin);
@@ -3127,24 +3137,9 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     });
   }
 
-  // Reject webhooks for gateways that are neither Primary Active nor Secondary Fallback
   const gw = verification.gateway;
-  if (!gw || (!gw.isActive && !gw.isFallback)) {
-    gatewayEngine.recordTransactionEvent({
-      kind: 'webhook',
-      providerName,
-      status: 'failed',
-      latencyMs: Date.now() - startMs,
-      errorCode: 'GATEWAY_INACTIVE',
-      errorMessage: `Webhook rejected because ${gw ? gw.displayName : providerName} is not active or configured as fallback.`,
-      actionableHint: 'Activate the gateway in Payment Gateways before receiving live webhook events.',
-      retryable: false,
-    });
-    return res.status(403).json({
-      success: false,
-      message: 'Webhook ignored: payment gateway is currently inactive.',
-    });
-  }
+  // Signed with the Test-mode secret: sandbox money, which must never settle a real fee
+  const isTestWebhook = verification.verifiedMode === 'test';
 
   let eventBody = req.body || {};
   // PhonePe wraps its JSON payload base64-encoded inside `body.response`
@@ -3169,11 +3164,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
   const eventName = String(pick('event', 'type', 'code', 'status') || 'webhook.received').slice(0, 80);
   const eventKey = eventName.trim().toLowerCase();
   const dedupeId = String(
-    pick('id', 'payload.payment.entity.id', 'data.object.id', 'data.payment.cf_payment_id', 'data.transactionId')
+    pick('id', 'payload.payment.entity.id', 'data.object.id', 'data.payment.cf_payment_id', 'data.transactionId', 'mihpayid')
   ).trim();
-  if (dedupeId && markWebhookProcessed(`${providerName}:${eventKey}:${dedupeId}`)) {
-    return res.json({ success: true, verified: true, duplicate: true, providerName, eventName });
-  }
 
   const appId = String(
     pick(
@@ -3184,7 +3176,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
       'data.object.metadata.applicationId',
       'data.object.client_reference_id',
       'data.order.order_tags.applicationId',
-      'data.merchantTransactionId'
+      'data.merchantTransactionId',
+      providerName === 'payu' ? 'udf1' : ''
     )
   ).trim();
 
@@ -3234,16 +3227,44 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
       'payload.payment.entity.id',
       'data.object.id',
       'data.order.order_id',
-      'data.merchantTransactionId'
+      'data.merchantTransactionId',
+      providerName === 'payu' ? 'txnid' : ''
     ) || appId
   ).slice(0, 80);
 
   const ledgerEntry = orderRef ? store.getPayments().find((p) => p && p.id === orderRef) : null;
 
+  // Reject webhooks for gateways that are neither Primary Active nor Secondary Fallback, except for an order that
+  // was started through this gateway before it was switched off (the parent has already paid)
+  const startedHere =
+    ledgerEntry && ledgerEntry.source === 'gateway' && [gw.displayName, gw.providerName].includes(ledgerEntry.method);
+  if (!gw.isActive && !gw.isFallback && !startedHere) {
+    gatewayEngine.recordTransactionEvent({
+      kind: 'webhook',
+      providerName,
+      status: 'failed',
+      latencyMs: Date.now() - startMs,
+      orderId: orderRef,
+      applicationId: appId,
+      errorCode: 'GATEWAY_INACTIVE',
+      errorMessage: `Webhook rejected because ${gw.displayName} is not active or configured as fallback, and no order was started through it.`,
+      actionableHint: 'Activate the gateway in Payment Gateways before receiving live webhook events.',
+      retryable: false,
+    });
+    return res.status(403).json({
+      success: false,
+      message: 'Webhook ignored: payment gateway is currently inactive.',
+    });
+  }
+  // Count a notification as processed only once it is accepted, so a provider retry after a rejection still works
+  if (dedupeId && markWebhookProcessed(`${providerName}:${isTestWebhook ? 'test' : 'live'}:${eventKey}:${dedupeId}`)) {
+    return res.json({ success: true, verified: true, duplicate: true, providerName, eventName });
+  }
+
   gatewayEngine.recordWebhookEventReceived(providerName, eventName);
   gatewayEngine.recordTransactionEvent({
     kind: 'webhook',
-    eventName,
+    eventName: isTestWebhook ? `${eventName} (test mode)`.slice(0, 80) : eventName,
     providerName,
     status: isFailed ? 'failed' : isSuccess ? 'success' : 'pending',
     amount: resolvedAmount,
@@ -3268,7 +3289,7 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     retryable: isFailed,
   });
 
-  if (appId && isSuccess) {
+  if (appId && isSuccess && !isTestWebhook) {
     const list = store.getAdmissions();
     const idx = list.findIndex((a) => String(a.id).toLowerCase() === String(appId).toLowerCase());
     if (idx !== -1 && list[idx].payment && list[idx].payment.status !== 'Paid') {
@@ -3278,11 +3299,10 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
           ? Number(admPay.balanceDue)
           : Number(admPay.amount || 0);
       const expectedCurrency = String(admPay.currency || gw.currency || 'INR').toUpperCase();
-      const modeMatches = !gw.isTestMode || (ledgerEntry && ledgerEntry.gatewayMode === 'test');
       const amountMatches = resolvedAmount > 0 && resolvedAmount + 0.01 >= expectedDue;
       const currencyMatches = resolvedCurrency === expectedCurrency;
 
-      if (!modeMatches || !amountMatches || !currencyMatches) {
+      if (!amountMatches || !currencyMatches) {
         gatewayEngine.recordTransactionEvent({
           kind: 'webhook',
           eventName,
@@ -3292,10 +3312,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
           latencyMs: Date.now() - startMs,
           orderId: orderRef,
           applicationId: appId,
-          errorCode: !modeMatches ? 'TEST_MODE_WEBHOOK_BLOCKED' : 'AMOUNT_OR_CURRENCY_MISMATCH',
-          errorMessage: !modeMatches
-            ? `Blocked Test-mode webhook from marking admission ${appId} Paid without a matching test checkout order.`
-            : `Webhook amount/currency (${resolvedCurrency} ${resolvedAmount}) did not match expected (${expectedCurrency} ${expectedDue}) for ${appId}.`,
+          errorCode: 'AMOUNT_OR_CURRENCY_MISMATCH',
+          errorMessage: `Webhook amount/currency (${resolvedCurrency} ${resolvedAmount}) did not match expected (${expectedCurrency} ${expectedDue}) for ${appId}.`,
           actionableHint: 'Inspect the payment amount, currency, and gateway Live/Test mode before confirming manually.',
           retryable: false,
         });
@@ -3308,7 +3326,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
             'data.object.payment_intent',
             'data.object.id',
             'data.payment.cf_payment_id',
-            'data.transactionId'
+            'data.transactionId',
+            providerName === 'payu' ? 'mihpayid' : ''
           ) || `WH-${Date.now()}`
         ).slice(0, 80);
         const nowIso = new Date().toISOString();
@@ -3344,7 +3363,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     }
   }
 
-  if (orderRef) {
+  // Test-mode notifications never change the payments ledger either
+  if (orderRef && !isTestWebhook) {
     ledger.recordGatewayResult({
       orderId: orderRef,
       success: isSuccess,
@@ -3353,7 +3373,7 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     });
   }
 
-  return res.json({ success: true, verified: true, providerName, eventName });
+  return res.json({ success: true, verified: true, testMode: isTestWebhook, providerName, eventName });
 });
 
 function decryptSibPayload(hexCiphertext, key) {

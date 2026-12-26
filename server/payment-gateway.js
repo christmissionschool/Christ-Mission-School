@@ -252,11 +252,27 @@ function createCryptoHelper(dataDir) {
   let cachedKey = null;
   let cachedSource = 'env';
 
+  let warnedShortKey = false;
+  function getKeyWarning() {
+    const envRaw = String(process.env.PAYMENT_CONFIG_KEY || '').trim();
+    if (envRaw && envRaw.length < 32) {
+      return 'PAYMENT_CONFIG_KEY is set but shorter than 32 characters, so it is ignored and a key file in the data folder is used instead. Set a key of at least 32 random characters.';
+    }
+    if (!envRaw) {
+      return 'PAYMENT_CONFIG_KEY is not set: saved gateway keys are encrypted with a key file stored next to them in the data folder. Set PAYMENT_CONFIG_KEY (32+ random characters) in the server environment for stronger protection.';
+    }
+    return '';
+  }
+
   function getMasterKey() {
     const envRaw = String(process.env.PAYMENT_CONFIG_KEY || '').trim();
     if (envRaw.length >= 32) {
       cachedSource = 'env';
       return crypto.createHash('sha256').update(envRaw).digest();
+    }
+    if (envRaw && !warnedShortKey) {
+      warnedShortKey = true;
+      console.warn('[payment-gateway] PAYMENT_CONFIG_KEY is shorter than 32 characters and is ignored; using the local key file.');
     }
     if (cachedKey) return cachedKey;
 
@@ -334,6 +350,7 @@ function createCryptoHelper(dataDir) {
 
   return {
     getEncryptionSource,
+    getKeyWarning,
     encryptText,
     decryptText,
     encryptJson,
@@ -349,8 +366,142 @@ function isSafeImageUrl(url) {
 function maskSecret(plain) {
   const s = String(plain || '').trim();
   if (!s) return '';
-  if (s.length <= 4) return '••••••••';
+  // Short secrets are fully hidden: their last 4 characters would give away too much of them
+  if (s.length < 12) return '••••••••';
   return `••••••••${s.slice(-4)}`;
+}
+
+/* ============================================================================
+ * STRICT PAYLOAD SCHEMA VALIDATION (no extra dependency)
+ * Rejects wrong types (e.g. "false" as a string, objects in place of keys) and control characters
+ * before anything is stored or encrypted.
+ * ========================================================================== */
+
+const BAD_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const PUBLIC_KEY_CHARS = /^[\x21-\x7e]*$/; // printable ASCII, no spaces
+const SECRET_KEY_CHARS = /^[\x20-\x7e]*$/; // printable ASCII
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function checkString(value, label, max, { allowNewlines = false } = {}) {
+  if (value === undefined) return null;
+  if (typeof value !== 'string') return `${label} must be text.`;
+  if (value.length > max) return `${label} is too long (max ${max} characters).`;
+  if (BAD_CONTROL_CHARS.test(value) || (!allowNewlines && /[\r\n]/.test(value))) return `${label} contains characters that are not allowed.`;
+  return null;
+}
+
+function checkBoolean(value, label) {
+  if (value === undefined) return null;
+  return typeof value === 'boolean' ? null : `${label} must be true or false.`;
+}
+
+function checkNumber(value, label) {
+  if (value === undefined) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return null;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return null;
+  return `${label} must be a number.`;
+}
+
+function checkEnum(value, label, allowed) {
+  if (value === undefined) return null;
+  return allowed.includes(value) ? null : `${label} must be one of: ${allowed.join(', ')}.`;
+}
+
+function checkCredentialMap(creds, label) {
+  if (creds === undefined) return null;
+  if (!isPlainObject(creds)) return `${label} must be an object.`;
+  for (const [k, v] of Object.entries(creds)) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(k)) return `${label} contains an unknown field.`;
+    if (v === null) continue;
+    if (typeof v !== 'string') return `${label}: "${k}" must be text.`;
+    if (v.length > 300) return `${label}: "${k}" is too long.`;
+    if (!SECRET_KEY_CHARS.test(v.trim())) return `${label}: "${k}" contains characters that are not allowed.`;
+  }
+  return null;
+}
+
+function checkCustomMeta(meta, label = 'UPI settings') {
+  if (meta === undefined) return null;
+  if (!isPlainObject(meta)) return `${label} must be an object.`;
+  return (
+    checkString(meta.upiId, 'UPI ID', 100) ||
+    checkString(meta.payeeName, 'Payee name', 120) ||
+    checkString(meta.qrImageUrl, 'QR image URL', 500) ||
+    checkString(meta.instructions, 'Payment instructions', 600, { allowNewlines: true }) ||
+    checkBoolean(meta.requireUtr, 'Require UTR')
+  );
+}
+
+function checkFeeFields(body) {
+  return (
+    checkEnum(body.convenienceFeeBearer, 'Fee bearer', ['SCHOOL', 'USER']) ||
+    checkEnum(body.convenienceFeeType, 'Fee type', ['PERCENT', 'FLAT']) ||
+    checkNumber(body.convenienceFeePercent, 'Convenience fee percentage') ||
+    checkNumber(body.convenienceFeeFlat, 'Flat convenience fee')
+  );
+}
+
+/** Validates a gateway update / connection-test body. Returns an error message or null. */
+function validateGatewayUpdateBody(body) {
+  if (!isPlainObject(body)) return 'Invalid request body.';
+  const err =
+    checkString(body.displayName, 'Display name', 60) ||
+    checkBoolean(body.isTestMode, 'Test mode') ||
+    checkBoolean(body.isActive, 'Active') ||
+    checkBoolean(body.isFallback, 'Fallback') ||
+    checkBoolean(body.autoGenerateReceipt, 'Auto receipt') ||
+    checkString(body.currency, 'Currency', 8) ||
+    checkEnum(body.credentialMode, 'Credential mode', ['test', 'live']) ||
+    checkCredentialMap(body.credentials, 'Credentials') ||
+    checkString(body.webhookSecret, 'Webhook secret', 300) ||
+    checkCustomMeta(body.customMeta) ||
+    checkFeeFields(body);
+  if (err) return err;
+  if (body.environments !== undefined) {
+    if (!isPlainObject(body.environments)) return 'Environments must be an object.';
+    for (const [modeName, envPatch] of Object.entries(body.environments)) {
+      if (modeName !== 'test' && modeName !== 'live') return 'Environments may only contain "test" and "live".';
+      if (envPatch === undefined || envPatch === null) continue;
+      if (!isPlainObject(envPatch)) return `The ${modeName} environment must be an object.`;
+      const envErr =
+        checkCredentialMap(envPatch.credentials, `${modeName === 'test' ? 'Test' : 'Live'} credentials`) ||
+        checkString(envPatch.webhookSecret, `${modeName === 'test' ? 'Test' : 'Live'} webhook secret`, 300);
+      if (envErr) return envErr;
+    }
+  }
+  return null;
+}
+
+function validateCustomUpiBody(body) {
+  if (!isPlainObject(body)) return 'Invalid request body.';
+  return (
+    checkString(body.displayName, 'Display name', 60) ||
+    checkString(body.upiId, 'UPI ID', 100) ||
+    checkString(body.payeeName, 'Payee name', 120) ||
+    checkString(body.qrImageUrl, 'QR image URL', 500) ||
+    checkString(body.instructions, 'Payment instructions', 600, { allowNewlines: true }) ||
+    checkString(body.currency, 'Currency', 8) ||
+    checkBoolean(body.requireUtr, 'Require UTR') ||
+    checkBoolean(body.autoGenerateReceipt, 'Auto receipt') ||
+    checkBoolean(body.setAsActive, 'Set as active') ||
+    checkBoolean(body.setAsFallback, 'Set as fallback') ||
+    checkFeeFields(body)
+  );
+}
+
+function validateWebhookTestBody(body) {
+  if (!isPlainObject(body)) return 'Invalid request body.';
+  return (
+    checkEnum(body.action, 'Action', ['simulate', 'verify']) ||
+    checkBoolean(body.isTestMode, 'Test mode') ||
+    checkString(body.draftWebhookSecret, 'Webhook secret', 300) ||
+    checkString(body.draftSaltKey, 'Salt key', 300) ||
+    checkString(body.draftSaltIndex, 'Salt index', 10) ||
+    checkString(body.rawPayload, 'Webhook payload', 100000, { allowNewlines: true }) ||
+    checkString(body.signatureHeader, 'Signature header', 1000) ||
+    checkString(body.timestampHeader, 'Timestamp header', 40)
+  );
 }
 
 function emptyModeSlot() {
@@ -442,6 +593,69 @@ function probeHttpsHost(host, timeoutMs = 4500) {
   });
 }
 
+/**
+ * Authenticated, read-only request to the provider (never creates a charge). Resolves with the HTTP status,
+ * or with { error } when the provider could not be reached.
+ */
+function providerGet({ host, path: reqPath, headers }, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const req = https.request({ method: 'GET', host, path: reqPath, headers, timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode, latencyMs: Date.now() - start });
+    });
+    req.on('timeout', () => req.destroy(new Error('Connection timed out')));
+    req.on('error', (err) => resolve({ error: err.message, latencyMs: Date.now() - start }));
+    req.end();
+  });
+}
+
+/**
+ * Real key check for providers with a simple read-only API. Returns null for providers where only a
+ * format + reachability check is possible (PhonePe, PayU).
+ */
+async function verifyProviderCredentials(provider, isTest, creds, requester = providerGet) {
+  const key = String(creds.apiKey || creds.publishableKey || '').trim();
+  const secret = String(creds.apiSecret || '').trim();
+  let request;
+  let okStatuses;
+  let label;
+  if (provider === 'razorpay') {
+    label = 'Razorpay API Authentication';
+    request = {
+      host: 'api.razorpay.com',
+      path: '/v1/payments?count=1',
+      headers: { Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString('base64')}` },
+    };
+    okStatuses = [200];
+  } else if (provider === 'stripe') {
+    label = 'Stripe API Authentication';
+    request = { host: 'api.stripe.com', path: '/v1/balance', headers: { Authorization: `Bearer ${secret}` } };
+    okStatuses = [200, 403]; // 403: valid restricted key without balance permission
+  } else if (provider === 'cashfree') {
+    label = 'Cashfree API Authentication';
+    request = {
+      host: isTest ? 'sandbox.cashfree.com' : 'api.cashfree.com',
+      path: `/pg/orders/cms-key-check-${crypto.randomBytes(4).toString('hex')}`,
+      headers: { 'x-client-id': key, 'x-client-secret': secret, 'x-api-version': '2023-08-01', Accept: 'application/json' },
+    };
+    okStatuses = [200, 404]; // 404 "order not found" means the keys were accepted
+  } else {
+    return null;
+  }
+  const res = await requester(request);
+  if (res.error) {
+    return { label, ok: false, verified: false, detail: `Could not reach ${request.host} (${res.error}). Keys were not checked.` };
+  }
+  if (okStatuses.includes(res.status)) {
+    return { label, ok: true, verified: true, detail: `${request.host} accepted the keys (HTTP ${res.status}, ${res.latencyMs}ms). No charge was made.` };
+  }
+  if (res.status === 401 || (res.status === 403 && provider !== 'stripe')) {
+    return { label, ok: false, verified: false, invalidCredentials: true, detail: `${request.host} rejected the keys (HTTP ${res.status}). Check that you copied the ${isTest ? 'Test' : 'Live'} keys exactly.` };
+  }
+  return { label, ok: false, verified: false, detail: `${request.host} answered HTTP ${res.status}; the keys could not be confirmed. Try again in a minute.` };
+}
+
 function calculateConvenienceFee(baseAmount, config) {
   const base = Math.max(0, Number(baseAmount) || 0);
   if (!config || config.convenienceFeeBearer !== 'USER') {
@@ -479,7 +693,7 @@ function safeTimingEqual(x, y) {
   return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
+function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret, options = {}) {
   const provider = config.providerName;
   const meta = getProviderMeta(provider, config);
   const isTest = Boolean(config.isTestMode);
@@ -622,28 +836,50 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
       });
     }
 
+    // PhonePe signs callbacks with its Salt Key, so a separate webhook secret is optional there
+    const hasWebhookSigning = Boolean(decryptedWebhookSecret) || (provider === 'phonepe' && secretVal.length >= 8);
     checks.push({
       label: 'Webhook Signature Secret',
-      ok: true,
-      detail: decryptedWebhookSecret
-        ? 'Webhook signing secret configured (signature verification active).'
-        : 'Not set yet — configure a Webhook Secret to enable automated server-to-server payment confirmation.',
+      ok: hasWebhookSigning,
+      detail: hasWebhookSigning
+        ? 'Webhook signing is configured (signature verification active).'
+        : 'Not set: payment notifications from the provider will be REJECTED until you save the Webhook Signing Secret.',
     });
 
-    const host = isTest ? meta.apiHost : meta.liveApiHost || meta.apiHost;
-    const netCheck = await probeHttpsHost(host);
-    checks.push({
-      label: `${meta.displayName} API Endpoint`,
-      ok: netCheck.ok,
-      detail: netCheck.detail,
-    });
+    const formatOk = checks.every((c) => c.ok);
+    let verifiedWithProvider = false;
+    let invalidCredentials = false;
+    // Only call the provider when the keys look right; a malformed key would only produce a confusing 401
+    const authCheck = formatOk || (keyVal && secretVal)
+      ? await verifyProviderCredentials(provider, isTest, decryptedCreds, options.requester)
+      : null;
+    if (authCheck) {
+      verifiedWithProvider = authCheck.verified;
+      invalidCredentials = Boolean(authCheck.invalidCredentials);
+      checks.push({ label: authCheck.label, ok: authCheck.ok, detail: authCheck.detail });
+    } else {
+      const host = isTest ? meta.apiHost : meta.liveApiHost || meta.apiHost;
+      const netCheck = await probeHttpsHost(host);
+      checks.push({
+        label: `${meta.displayName} API Endpoint`,
+        ok: netCheck.ok,
+        detail: netCheck.detail,
+      });
+    }
 
     const allOk = checks.every((c) => c.ok);
+    const envLabel = isTest ? 'Sandbox / Test' : 'Live / Production';
     return {
       ok: allOk,
+      verifiedWithProvider,
+      invalidCredentials,
       summary: allOk
-        ? `${meta.displayName} (${isTest ? 'Sandbox / Test' : 'Live / Production'}): key format and server reachability OK. The keys have NOT been verified with the provider.`
-        : `${meta.displayName} verification failed — review the checks below.`,
+        ? verifiedWithProvider
+          ? `${meta.displayName} (${envLabel}): the provider accepted these keys.`
+          : `${meta.displayName} (${envLabel}): key format and server reachability OK. ${meta.displayName} has no read-only key check, so the keys are confirmed only when the first payment goes through.`
+        : invalidCredentials
+          ? `${meta.displayName} (${envLabel}): the provider rejected these keys.`
+          : `${meta.displayName} verification failed — review the checks below.`,
       checks,
     };
   }
@@ -762,6 +998,30 @@ function createGatewayAdapter(config, decryptedCreds, decryptedWebhookSecret) {
         return { ok: true, reason: 'PhonePe HMAC-SHA256 signature verified' };
       }
       return { ok: false, reason: 'Invalid PhonePe webhook signature' };
+    }
+
+    // PayU posts its response as form fields signed with a reverse SHA-512 hash of the Merchant Salt
+    if (provider === 'payu') {
+      let fields = null;
+      try {
+        const parsed = JSON.parse(body);
+        if (parsed && typeof parsed === 'object') fields = parsed;
+      } catch {
+        fields = Object.fromEntries(new URLSearchParams(body));
+      }
+      if (fields && typeof fields.hash === 'string' && fields.hash) {
+        const salt = String(decryptedCreds.apiSecret || '').trim();
+        const merchantKey = String(decryptedCreds.apiKey || '').trim();
+        if (!salt || !merchantKey) return { ok: false, reason: 'PayU Merchant Key and Salt are required to verify PayU responses' };
+        if (String(fields.key || '') !== merchantKey) return { ok: false, reason: 'PayU response is for a different Merchant Key' };
+        const f = (k) => String(fields[k] == null ? '' : fields[k]);
+        const seq = [salt, f('status'), '', '', '', '', '', f('udf5'), f('udf4'), f('udf3'), f('udf2'), f('udf1'), f('email'), f('firstname'), f('productinfo'), f('amount'), f('txnid'), merchantKey].join('|');
+        const withCharges = f('additionalCharges') ? `${f('additionalCharges')}|${seq}` : seq;
+        const expected = crypto.createHash('sha512').update(withCharges).digest('hex');
+        return safeTimingEqual(f('hash').toLowerCase(), expected)
+          ? { ok: true, reason: 'PayU reverse hash verified' }
+          : { ok: false, reason: 'Invalid PayU reverse hash' };
+      }
     }
 
     if (!decryptedWebhookSecret) return { ok: true, reason: 'No webhook secret configured' };
@@ -1009,7 +1269,7 @@ function createSeedHealthEvents() {
   return [];
 }
 
-function createGatewayEngine(dataDir) {
+function createGatewayEngine(dataDir, engineOptions = {}) {
   const configPath = path.join(dataDir, CONFIG_FILE);
   const healthPath = path.join(dataDir, HEALTH_FILE);
   const cryptoHelper = createCryptoHelper(dataDir);
@@ -1080,6 +1340,14 @@ function createGatewayEngine(dataDir) {
     } catch (err) {
       if (!err || err.code !== 'ENOENT') {
         console.warn('[payment-gateway] Could not read gateway-transactions.json:', err.message);
+        // Keep a copy of the unreadable file so the next write does not silently erase the history
+        if (err instanceof SyntaxError) {
+          try {
+            fs.renameSync(healthPath, `${healthPath}.corrupt-${Date.now()}`);
+          } catch {
+            /* the file may already be gone */
+          }
+        }
         return [];
       }
     }
@@ -1178,6 +1446,10 @@ function createGatewayEngine(dataDir) {
     const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
     const decryptedCreds = cryptoHelper.decryptJson(slot.credentials);
     const decryptedWh = cryptoHelper.decryptText(slot.webhookSecret);
+    // Stored ciphertext that no longer decrypts means the master key changed: the keys are lost, not "unset"
+    const credentialsUnreadable =
+      (Boolean(slot.credentials) && Object.keys(decryptedCreds).length === 0) ||
+      (Boolean(slot.webhookSecret) && !decryptedWh);
 
     const credentialFields = meta.fields.map((f) => {
       const rawVal = String(decryptedCreds[f.key] || '');
@@ -1201,6 +1473,7 @@ function createGatewayEngine(dataDir) {
       credentialFields,
       hasWebhookSecret: Boolean(decryptedWh),
       maskedWebhookSecret: maskSecret(decryptedWh),
+      credentialsUnreadable,
       lastTestAt: slot.lastTestAt || null,
       lastTestOk: slot.lastTestOk ?? null,
       lastTestMessage: slot.lastTestMessage || '',
@@ -1330,7 +1603,9 @@ function createGatewayEngine(dataDir) {
 
     // Smart connection status badge: Connected | Error | Disconnected
     let connectionStatus = 'Disconnected';
-    if (!configured) {
+    if (activeEnv.credentialsUnreadable) {
+      connectionStatus = 'Error';
+    } else if (!configured) {
       connectionStatus = 'Disconnected';
     } else if (activeEnv.lastTestOk === false || (healthRow && healthRow.healthStatus === 'down')) {
       connectionStatus = 'Error';
@@ -1370,6 +1645,9 @@ function createGatewayEngine(dataDir) {
       credentialFields: activeEnv.credentialFields,
       hasWebhookSecret: activeEnv.hasWebhookSecret,
       maskedWebhookSecret: activeEnv.maskedWebhookSecret,
+      credentialsUnreadable: activeEnv.credentialsUnreadable,
+      // The public payment page can collect money only through Manual UPI today; API gateways have no checkout there yet
+      publicCheckoutConnected: Boolean(norm.isCustom || norm.providerName === 'manual_upi'),
       environments: {
         test: testEnv,
         live: liveEnv,
@@ -1408,6 +1686,7 @@ function createGatewayEngine(dataDir) {
       fallbackGatewayId: fallback ? fallback.id : null,
       encryptionAlgorithm: 'AES-256-GCM',
       encryptionKeySource: cryptoHelper.getEncryptionSource(),
+      encryptionKeyWarning: cryptoHelper.getKeyWarning(),
       cacheTtlSeconds: Math.round(CACHE_TTL_MS / 1000),
       supportedCurrencies: SUPPORTED_CURRENCIES,
       gateways,
@@ -1421,6 +1700,8 @@ function createGatewayEngine(dataDir) {
 
   /** Save gateway configuration (encrypting Test and Live secrets separately with AES-256-GCM). */
   function updateGateway(id, body, actorName, baseUrl) {
+    const schemaError = validateGatewayUpdateBody(body);
+    if (schemaError) return { error: schemaError, status: 400 };
     const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const idx = configs.findIndex((c) => c.id === id || c.providerName === id);
     if (idx === -1) return { error: 'Payment gateway not found.', status: 404 };
@@ -1470,6 +1751,7 @@ function createGatewayEngine(dataDir) {
       const existingCreds = cryptoHelper.decryptJson(slot.credentials);
       const nextCreds = { ...existingCreds };
       const modeLabel = modeName === 'test' ? 'Test' : 'Live';
+      const changesBefore = changes.length;
 
       if (credsPayload && typeof credsPayload === 'object') {
         for (const f of meta.fields) {
@@ -1483,6 +1765,9 @@ function createGatewayEngine(dataDir) {
           } else {
             if (incoming.length > 200) return { error: `${f.label} (${modeLabel}) is too long.`, status: 400 };
             if (/\s/.test(incoming)) return { error: `${f.label} (${modeLabel}) must not contain spaces.`, status: 400 };
+            if (!PUBLIC_KEY_CHARS.test(incoming) || /["'<>`]/.test(incoming)) {
+              return { error: `${f.label} (${modeLabel}) contains characters that are not allowed.`, status: 400 };
+            }
             if (incoming !== String(existingCreds[f.key] || '')) {
               changes.push(`${f.label} [${modeLabel}]`);
             }
@@ -1532,6 +1817,13 @@ function createGatewayEngine(dataDir) {
         }
         slot.webhookSecret = cryptoHelper.encryptText(whSecretPayload.trim());
         changes.push(`Webhook Secret [${modeLabel}] (encrypted)`);
+      }
+
+      // New keys have not been tested: never keep showing "Connected" from the previous keys
+      if (changes.length > changesBefore) {
+        slot.lastTestAt = null;
+        slot.lastTestOk = null;
+        slot.lastTestMessage = 'Keys changed. Run Test Connection to check them.';
       }
 
       prev.modeConfigs[modeName] = slot;
@@ -1706,6 +1998,8 @@ function createGatewayEngine(dataDir) {
   }
 
   function createCustomUpiGateway(body, actorName, baseUrl) {
+    const schemaError = validateCustomUpiBody(body);
+    if (schemaError) return { error: schemaError, status: 400 };
     const displayName = String(body.displayName || '').trim().slice(0, 60);
     const upiId = String(body.upiId || '').trim();
     if (!displayName) return { error: 'Gateway display name is required.', status: 400 };
@@ -1792,6 +2086,10 @@ function createGatewayEngine(dataDir) {
    * Properly honors cleared non-secret fields in draftBody instead of silently reusing stale keys.
    */
   async function testGatewayConnection(id, draftBody = null) {
+    if (draftBody !== null) {
+      const schemaError = validateGatewayUpdateBody(draftBody);
+      if (schemaError) return { error: schemaError, status: 400 };
+    }
     const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const idx = configs.findIndex((c) => c.id === id || c.providerName === id);
     if (idx === -1) return { error: 'Gateway not found.', status: 404 };
@@ -1851,13 +2149,13 @@ function createGatewayEngine(dataDir) {
       if (draftBody.autoGenerateReceipt !== undefined) {
         cfg.autoGenerateReceipt = Boolean(draftBody.autoGenerateReceipt);
       }
-      if (draftBody.convenienceFeeBearer) cfg.convenienceFeeBearer = draftBody.convenienceFeeBearer;
-      if (draftBody.convenienceFeeType) cfg.convenienceFeeType = draftBody.convenienceFeeType;
+      if (draftBody.convenienceFeeBearer !== undefined) cfg.convenienceFeeBearer = draftBody.convenienceFeeBearer === 'USER' ? 'USER' : 'SCHOOL';
+      if (draftBody.convenienceFeeType !== undefined) cfg.convenienceFeeType = draftBody.convenienceFeeType === 'FLAT' ? 'FLAT' : 'PERCENT';
       if (draftBody.convenienceFeePercent !== undefined) cfg.convenienceFeePercent = Number(draftBody.convenienceFeePercent) || 0;
       if (draftBody.convenienceFeeFlat !== undefined) cfg.convenienceFeeFlat = Number(draftBody.convenienceFeeFlat) || 0;
     }
 
-    const adapter = createGatewayAdapter(cfg, testCreds, testWebhookSecret);
+    const adapter = createGatewayAdapter(cfg, testCreds, testWebhookSecret, { requester: engineOptions.requester });
     const result = await adapter.testConnection();
     const testedAt = new Date().toISOString();
 
@@ -1884,6 +2182,8 @@ function createGatewayEngine(dataDir) {
     return {
       ...result,
       testedAt,
+      // false: the test used unsaved values, so the saved status was left unchanged
+      persisted: !hasDraftCredOverrides,
       providerName: cfg.providerName,
       displayName: cfg.displayName,
       mode: modeName,
@@ -1894,6 +2194,8 @@ function createGatewayEngine(dataDir) {
    * Webhook Signature Verification Utility (Simulate signed test OR verify pasted custom payload + signature).
    */
   function testWebhookSignature(id, body = {}) {
+    const schemaError = validateWebhookTestBody(body || {});
+    if (schemaError) return { error: schemaError, status: 400 };
     const configs = readConfigs().map((c) => normalizeGatewayRecord(c));
     const cfg = configs.find((c) => c.id === id || c.providerName === id);
     if (!cfg) return { error: 'Gateway not found.', status: 404 };
@@ -2090,12 +2392,24 @@ function createGatewayEngine(dataDir) {
     const configs = readConfigs();
     const cfg = configs.find((c) => c.providerName === providerName);
     if (!cfg) return { ok: false, status: 404, reason: 'Unknown gateway provider' };
-    const modeName = cfg.isTestMode ? 'test' : 'live';
-    const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
-    const creds = cryptoHelper.decryptJson(slot.credentials);
-    const wh = cryptoHelper.decryptText(slot.webhookSecret);
-    const adapter = createGatewayAdapter(cfg, creds, wh);
-    return { ...adapter.verifyWebhookSignature(rawBody, signatureHeader, headers || {}), gateway: cfg };
+    if (cfg.isCustom || cfg.providerName === 'manual_upi') {
+      return { ok: false, status: 400, reason: 'Manual UPI gateways do not accept webhooks', gateway: cfg };
+    }
+    const verifyWithMode = (modeName) => {
+      const slot = (cfg.modeConfigs && cfg.modeConfigs[modeName]) || emptyModeSlot();
+      const creds = cryptoHelper.decryptJson(slot.credentials);
+      const wh = cryptoHelper.decryptText(slot.webhookSecret);
+      const adapter = createGatewayAdapter({ ...cfg, isTestMode: modeName === 'test' }, creds, wh);
+      return { ...adapter.verifyWebhookSignature(rawBody, signatureHeader, headers || {}), verifiedMode: modeName };
+    };
+    const currentMode = cfg.isTestMode ? 'test' : 'live';
+    const first = verifyWithMode(currentMode);
+    if (first.ok && first.reason !== 'No webhook secret configured') return { ...first, gateway: cfg };
+    // A payment started before a Test <-> Live switch is signed with the other environment's secret
+    const otherMode = currentMode === 'test' ? 'live' : 'test';
+    const second = verifyWithMode(otherMode);
+    if (second.ok && second.reason !== 'No webhook secret configured') return { ...second, gateway: cfg };
+    return { ...first, gateway: cfg };
   }
 
   function getPublicCheckoutMeta() {
@@ -2153,6 +2467,8 @@ function createGatewayEngine(dataDir) {
 
 module.exports = {
   GATEWAY_CATALOG,
+  validateGatewayUpdateBody,
+  verifyProviderCredentials,
   SUPPORTED_CURRENCIES,
   createCryptoHelper,
   createGatewayEngine,
