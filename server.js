@@ -30,6 +30,7 @@ const { registerSmartAdminRoutes, createLedger } = require('./server/smart-admin
 const { registerContentRoutes, cleanNewsPayload } = require('./server/content-admin');
 const images = require('./server/images');
 const { getCloudSync } = require('./server/cloud-sync');
+const { createBackupZip } = require('./server/backup');
 const cloudSync = getCloudSync(); // copies saved data to Supabase when configured (see server/boot.js)
 const { registerAdmissionEntryRoutes } = require('./server/admission-entry');
 
@@ -977,6 +978,37 @@ app.get('/api/admin/admissions/confirmed/:id', requireAdmissionsView, (req, res)
     });
   }
   res.json({ success: true, data: withDocUrls(found) });
+});
+
+// Full backup (Super Admin): one zip with all saved data and uploaded files, built one at a time
+let backupRunning = false;
+app.get('/api/admin/backup', requireSuperAdmin, async (req, res) => {
+  if (backupRunning) {
+    return res.status(429).json({ success: false, message: 'A backup is already being prepared. Please wait a moment.' });
+  }
+  backupRunning = true;
+  let zip = null;
+  try {
+    zip = await createBackupZip({ storageDir: STORAGE_DIR, cloudSync });
+    auditLog.record(req, {
+      action: 'Full Backup Downloaded',
+      module: 'settings',
+      target: zip.name,
+      details: `Downloaded a full backup (${zip.count} files).`,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Backup-Files', String(zip.count));
+    res.download(zip.file, zip.name, { headers: { 'Content-Type': 'application/zip' } }, () => {
+      fs.rm(zip.file, { force: true }, () => {});
+      backupRunning = false;
+    });
+  } catch (err) {
+    backupRunning = false;
+    if (zip) fs.rm(zip.file, { force: true }, () => {});
+    console.error('Backup failed:', err.message);
+    res.status(500).json({ success: false, message: 'The backup could not be made. Please try again.' });
+  }
 });
 
 // Uploaded application documents are private: only signed-in admissions staff can open them

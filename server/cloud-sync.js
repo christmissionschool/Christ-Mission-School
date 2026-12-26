@@ -257,6 +257,17 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     return p;
   }
 
+  /** Download every file kept only in Supabase (used by the full backup). Throws if one fails. */
+  async function ensureAllLocal() {
+    if (!ready) return;
+    const missing = [...remoteIndex.keys()].filter((rel) => !fs.existsSync(toFull(rel)));
+    let failed = 0;
+    await mapLimit(missing, 4, async (rel) => {
+      if (!(await ensureLocal(toFull(rel)))) failed++;
+    });
+    if (failed) throw new Error(`${failed} file(s) could not be fetched from Supabase.`);
+  }
+
   /**
    * Remove a file or folder's cloud copy. Used where the server deletes files that may never have
    * been downloaded since the last restart (old applications' documents, replaced images).
@@ -323,6 +334,7 @@ function createCloudSync({ storageDir, adapter, log = console, debounceMs = 1000
     reconcile,
     schedule,
     ensureLocal,
+    ensureAllLocal,
     forget,
     start,
     stop,

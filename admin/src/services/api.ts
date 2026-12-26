@@ -1596,6 +1596,36 @@ export const auditApi = {
   },
 };
 
+/** Full backup (Super Admin): downloads one zip with all saved data and uploaded files. */
+export const backupApi = {
+  async download(): Promise<{ fileName: string; files: number }> {
+    const res = await fetch('/api/admin/backup', { credentials: 'include' });
+    if (!res.ok) {
+      let message = `Backup failed (${res.status})`;
+      try {
+        const body = (await res.json()) as { message?: string };
+        if (body.message) message = body.message;
+      } catch {
+        /* not JSON */
+      }
+      throw new Error(message);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const fileName = match ? match[1] : 'cms-backup.zip';
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return { fileName, files: Number(res.headers.get('X-Backup-Files') || 0) };
+  },
+};
+
 export const settingsApi = {
   async get(): Promise<SiteSettings> {
     const res = await apiFetch<{ data: SiteSettings }>('/api/admin/settings');
