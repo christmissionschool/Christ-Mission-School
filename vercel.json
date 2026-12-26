@@ -111,7 +111,8 @@
     },
     {
       "src": "^/admission-status$",
-      "dest": "/admission-status.html"
+      "dest": "/admission-status.html",
+      "continue": true
     },
     {
       "handle": "filesystem"
