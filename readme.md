@@ -63,6 +63,11 @@ Set these on the Render service:
 
 Without `SUPABASE_URL` and `SUPABASE_SECRET_KEY` the server runs exactly as before, using only its own disk.
 
+
+### Deploying the server (Render)
+
+Render builds and starts the server automatically after each merge into `main`. Keep **Pull Request Previews** off in Render (Settings → Previews): a preview copies the service's settings, Supabase key included, and would save into the same Supabase storage as the live website.
+
 ## Customization
 
 - **Colors / typography** are defined as CSS custom properties at the top of
