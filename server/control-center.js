@@ -370,7 +370,7 @@ background:radial-gradient(1200px 600px at 50% -10%,#16295a 0%,var(--navy) 45%,v
 color:var(--beige);font:16px/1.65 "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:center}
 .card{width:100%;max-width:600px;padding:44px 32px;border:1px solid rgba(212,162,76,.35);border-radius:24px;
 background:rgba(255,255,255,.04);box-shadow:0 30px 80px rgba(0,0,0,.35)}
-.logo{width:96px;height:96px;border-radius:50%;object-fit:contain;background:#fff;padding:6px;box-shadow:0 0 0 4px rgba(212,162,76,.4)}
+.logo{display:block;margin:0 auto;width:96px;height:96px;border-radius:50%;object-fit:contain;background:#fff;padding:6px;box-shadow:0 0 0 4px rgba(212,162,76,.4)}
 .badge{display:inline-block;margin:22px 0 6px;padding:4px 14px;border-radius:999px;border:1px solid rgba(212,162,76,.55);
 color:var(--gold-light);font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
 h1{margin:10px 0 14px;font-family:"Cormorant Garamond","Playfair Display",Georgia,serif;font-weight:600;font-size:clamp(32px,6vw,44px);line-height:1.15;color:#fff}
@@ -432,9 +432,8 @@ function isMaintenanceExempt(rawPath) {
  * Maintenance gate for requests that reach this Node server directly (Render URL, local dev).
  * On the production domain, Vercel serves the pages, and middleware.ts runs the same check
  * through GET /api/public/maintenance-check (see registerMaintenanceCheck below).
- * Signed-in admins still see the real site so they can preview it.
  */
-function maintenanceGate(settingsStore, resolveUser) {
+function maintenanceGate(settingsStore) {
   return (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     if (isMaintenanceExempt(req.path)) return next();
@@ -442,8 +441,7 @@ function maintenanceGate(settingsStore, resolveUser) {
     if (/^Render\//i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
     if (!s.maintenance.enabled) return next();
-    if (resolveUser(req)) return next();
-    sendMaintenance(res, s);
+    sendMaintenance(res, s); // everyone, signed-in admins included: the admin panel itself stays reachable
   };
 }
 
@@ -451,11 +449,11 @@ function maintenanceGate(settingsStore, resolveUser) {
  * GET /api/public/maintenance-check — called by Vercel Routing Middleware (middleware.ts) for every public page.
  * 204 = show the normal site; 503 + HTML = show this maintenance page instead. Never cached.
  */
-function registerMaintenanceCheck(app, settingsStore, resolveUser) {
+function registerMaintenanceCheck(app, settingsStore) {
   app.get('/api/public/maintenance-check', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const s = settingsStore.get();
-    if (!s.maintenance.enabled || resolveUser(req)) return res.status(204).end();
+    if (!s.maintenance.enabled) return res.status(204).end();
     sendMaintenance(res, s);
   });
 }

@@ -13,7 +13,8 @@
  *
  * Never blocked: /admin (Super Admin / Admin portal and its login), /login, /api (auth, site settings and every
  * other API), /uploads, /assets and any static file (CSS, JS, images, fonts, favicon).
- * Signed-in admins (cms_admin_token cookie) still see the real site so they can preview it.
+ * Everyone, signed-in admins included, gets the maintenance page on public pages; the admin panel stays reachable.
+ * Every response carries X-Maintenance: on | off | unreachable, to show what was decided.
  *
  * If Render cannot be reached in time, the normal site is served (fail-open), so a backend outage
  * never takes the whole public website down.
@@ -52,8 +53,10 @@ function isExempt(rawPath: string): boolean {
 }
 
 /** Equivalent of next() from @vercel/functions: continue to the normal (possibly cached) response. */
-function continueRequest(): Response {
-  return new Response(null, { headers: { 'x-middleware-next': '1' } });
+function continueRequest(state?: string): Response {
+  const headers: Record<string, string> = { 'x-middleware-next': '1' };
+  if (state) headers['x-maintenance'] = state; // added to the normal page's response
+  return new Response(null, { headers });
 }
 
 export default async function middleware(request: Request): Promise<Response> {
@@ -65,10 +68,6 @@ export default async function middleware(request: Request): Promise<Response> {
   const headers: Record<string, string> = { accept: 'text/html' };
   const secret = process.env.RENDER_ORIGIN_SECRET;
   if (secret) headers['x-cms-origin-secret'] = secret;
-  // Forward only the admin session cookie, so signed-in admins can preview the site during maintenance
-  const cookie = request.headers.get('cookie') || '';
-  const token = cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith('cms_admin_token='));
-  if (token) headers.cookie = token;
 
   let res: Response;
   try {
@@ -80,10 +79,10 @@ export default async function middleware(request: Request): Promise<Response> {
     });
   } catch (err) {
     console.warn('[maintenance] check failed, serving the normal site:', (err as Error).message);
-    return continueRequest();
+    return continueRequest('unreachable');
   }
 
-  if (res.status !== 503) return continueRequest(); // 204 (off / admin) or anything unexpected -> normal site
+  if (res.status !== 503) return continueRequest(res.status === 204 ? 'off' : `unexpected-${res.status}`);
 
   const html = await res.text();
   return new Response(request.method === 'HEAD' ? null : html, {
@@ -95,6 +94,7 @@ export default async function middleware(request: Request): Promise<Response> {
       'Vercel-CDN-Cache-Control': 'no-store',
       'Retry-After': res.headers.get('retry-after') || '600',
       'X-Robots-Tag': 'noindex',
+      'X-Maintenance': 'on',
     },
   });
 }

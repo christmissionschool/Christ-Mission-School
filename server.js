@@ -371,14 +371,14 @@ function publicUser(u) {
 // Maintenance mode. The flag is settings.json -> maintenance.enabled, read from disk on every request.
 // 1) Vercel (production domain) asks /api/public/maintenance-check from middleware.ts before serving any page.
 // 2) Requests that reach this server directly go through maintenanceGate.
-// Admin portal, /api, /uploads, /assets and static files are never blocked; signed-in admins still see the site.
-registerMaintenanceCheck(app, settingsStore, resolveLiveUserFromReq);
+// Admin portal, /api, /uploads, /assets and static files are never blocked. Public pages show the notice to everyone.
+registerMaintenanceCheck(app, settingsStore);
 // Health check that is never affected by maintenance mode (point Render's health check path here)
 app.get('/healthz', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
-app.use(maintenanceGate(settingsStore, resolveLiveUserFromReq));
+app.use(maintenanceGate(settingsStore));
 
 function makeAuditEntry(actor, action, details) {
   return {
