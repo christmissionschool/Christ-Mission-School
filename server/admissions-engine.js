@@ -108,10 +108,15 @@ function storeDocuments(dataDir, appId, rawDocs) {
   return { docs, errors };
 }
 
-function documentFilePath(dataDir, appId, doc) {
+/** Where a document would be stored (whether or not the file is on disk right now). */
+function documentCandidatePath(dataDir, appId, doc) {
   if (!doc || !doc.storedName || !/^[A-Za-z0-9-]+\.(pdf|jpg|png|webp)$/.test(doc.storedName)) return null;
-  const p = path.join(safeAppDir(dataDir, appId), doc.storedName);
-  return fs.existsSync(p) ? p : null;
+  return path.join(safeAppDir(dataDir, appId), doc.storedName);
+}
+
+function documentFilePath(dataDir, appId, doc) {
+  const p = documentCandidatePath(dataDir, appId, doc);
+  return p && fs.existsSync(p) ? p : null;
 }
 
 /* ---------------------------------------------------------------- seats */
@@ -367,6 +372,7 @@ module.exports = {
   DOC_STATUSES,
   PARENT_STATUS_TEXT,
   storeDocuments,
+  documentCandidatePath,
   documentFilePath,
   seatSummary,
   seatCheck,
