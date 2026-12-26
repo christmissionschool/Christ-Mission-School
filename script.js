@@ -2539,3 +2539,62 @@
       .catch(function () {});
   }
 })();
+
+/* Website enquiry form — drawn into any element added with the Styling Studio's "Enquiry form" block
+   (data-cms-form="enquiry"). Messages are sent to /api/public/enquiries and appear in Admin → Website Messages. */
+(function () {
+  "use strict";
+  var holders = document.querySelectorAll('[data-cms-form="enquiry"]');
+  if (!holders.length) return;
+  var uid = 0;
+  Array.prototype.forEach.call(holders, function (holder) {
+    if (holder.querySelector("form")) return;
+    uid += 1;
+    var p = "cmsEnq" + uid + "_";
+    var form = document.createElement("form");
+    form.className = "cms-enquiry-form";
+    form.noValidate = true;
+    form.innerHTML =
+      '<div class="cms-enquiry-form__row">' +
+      '<label for="' + p + 'name">Your name</label><input id="' + p + 'name" name="name" autocomplete="name" required maxlength="80" /></div>' +
+      '<div class="cms-enquiry-form__row">' +
+      '<label for="' + p + 'phone">Phone number</label><input id="' + p + 'phone" name="phone" type="tel" autocomplete="tel" required maxlength="24" /></div>' +
+      '<div class="cms-enquiry-form__row">' +
+      '<label for="' + p + 'email">Email <span>(optional)</span></label><input id="' + p + 'email" name="email" type="email" autocomplete="email" maxlength="120" /></div>' +
+      '<div class="cms-enquiry-form__row">' +
+      '<label for="' + p + 'message">Your message</label><textarea id="' + p + 'message" name="message" rows="4" required maxlength="2000"></textarea></div>' +
+      '<div class="cms-enquiry-form__hp" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off" /></label></div>' +
+      '<p class="cms-enquiry-form__status" role="status" aria-live="polite"></p>' +
+      '<button type="submit" class="btn btn--navy">SEND MESSAGE</button>';
+    holder.appendChild(form);
+    var status = form.querySelector(".cms-enquiry-form__status");
+    var button = form.querySelector("button");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var val = function (n) { var el = form.querySelector('[name="' + n + '"]'); return el ? el.value : ""; };
+      var data = { name: val("name"), phone: val("phone"), email: val("email"), message: val("message"), website: val("website"), page: location.pathname };
+      status.className = "cms-enquiry-form__status";
+      status.textContent = "Sending…";
+      button.disabled = true;
+      fetch("/api/public/enquiries", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
+        .then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        })
+        .then(function (res) {
+          if (res.ok) {
+            form.reset();
+            status.className = "cms-enquiry-form__status is-ok";
+            status.textContent = (res.body && res.body.message) || "Thank you. We will get back to you soon.";
+          } else {
+            status.className = "cms-enquiry-form__status is-error";
+            status.textContent = (res.body && res.body.message) || "Your message could not be sent. Please try again.";
+          }
+        })
+        .catch(function () {
+          status.className = "cms-enquiry-form__status is-error";
+          status.textContent = "Your message could not be sent. Please check your connection and try again.";
+        })
+        .then(function () { button.disabled = false; });
+    });
+  });
+})();
