@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Building2, DatabaseBackup, ExternalLink, FileText, Megaphone, Power, Save, ToggleLeft } from 'lucide-react';
-import { backupApi, settingsApi } from '../services/api';
+import { backupApi, settingsApi, type StorageStatus } from '../services/api';
 import type { SiteSettings } from '../types';
 import { useToast } from '../context/ToastContext';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
@@ -28,6 +28,11 @@ export function SettingsPage() {
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
   const [confirmHideAdmissions, setConfirmHideAdmissions] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [storage, setStorage] = useState<StorageStatus | null>(null);
+
+  useEffect(() => {
+    backupApi.storageStatus().then(setStorage).catch(() => setStorage(null));
+  }, []);
 
   async function downloadBackup() {
     setBackingUp(true);
@@ -351,6 +356,24 @@ export function SettingsPage() {
             job applications, messages, staff accounts, settings, news, pages and uploaded images. It contains personal
             details, so keep it private. Download one regularly, for example every week, and store it somewhere safe.
           </p>
+          {storage && (
+            <p
+              role="status"
+              className={`w-full rounded-xl px-3 py-2 text-[11px] font-medium ${
+                storage.enabled && storage.ready && !storage.lastError
+                  ? 'bg-emerald-50 text-emerald-800'
+                  : 'bg-amber-50 text-amber-800'
+              }`}
+            >
+              {!storage.enabled
+                ? 'Cloud copy is OFF: data is saved only on the server and is lost when it restarts. Set SUPABASE_URL and SUPABASE_SECRET_KEY on Render.'
+                : storage.lastError
+                  ? `Cloud copy problem: ${storage.lastError}. Recent changes may not be in Supabase yet; the server keeps retrying.`
+                  : `Cloud copy is ON (Supabase): ${storage.files ?? 0} files${
+                      storage.lastSyncAt ? `, last checked ${new Date(storage.lastSyncAt).toLocaleString('en-IN')}` : ''
+                    }.`}
+            </p>
+          )}
           <button
             type="button"
             disabled={backingUp}

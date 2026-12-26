@@ -23,7 +23,10 @@ const CRC_TABLE = (() => {
   }
   return t;
 })();
+const deflateRaw = require('util').promisify(zlib.deflateRaw);
+
 function crc32(buf) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0; // Node 22.2+, native
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
@@ -96,7 +99,8 @@ async function createBackupZip({ storageDir, cloudSync, now = new Date() }) {
       const nameBuf = Buffer.from(entryName, 'utf8');
       const crc = crc32(data);
       let method = 8;
-      let body = zlib.deflateRawSync(data, { level: 6 });
+      // Compressed on zlib's worker threads, so the website keeps answering while a backup is made
+      let body = await deflateRaw(data, { level: 6 });
       if (body.length >= data.length) {
         method = 0; // already compressed (images, videos, PDFs): store as is
         body = data;

@@ -1,4 +1,4 @@
-require('dotenv').config(); // before the modules below read process.env
+require('dotenv').config({ quiet: true }); // before the modules below read process.env
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
@@ -980,6 +980,12 @@ app.get('/api/admin/admissions/confirmed/:id', requireAdmissionsView, (req, res)
   res.json({ success: true, data: withDocUrls(found) });
 });
 
+// Cloud copy status (Super Admin): shows whether saved data is reaching Supabase
+app.get('/api/admin/storage-status', requireSuperAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ success: true, data: cloudSync.status() });
+});
+
 // Full backup (Super Admin): one zip with all saved data and uploaded files, built one at a time
 let backupRunning = false;
 app.get('/api/admin/backup', requireSuperAdmin, async (req, res) => {
@@ -1390,7 +1396,8 @@ function persistPassportDataUrl(rawUrl, prefixTag, appId) {
   const kind = buf && security.sniffFile(buf);
   if (!kind || kind.kind !== 'image' || buf.length > 3 * 1024 * 1024) return '';
   const safeId = String(appId).replace(/[^a-zA-Z0-9-_]/g, '');
-  const filename = `${prefixTag}-${safeId}-${Date.now()}.${kind.ext}`;
+  // Photos of children are served from the public uploads folder: the random part makes their address unguessable
+  const filename = `${prefixTag}-${safeId}-${Date.now()}-${crypto.randomBytes(12).toString('hex')}.${kind.ext}`;
   try {
     fs.writeFileSync(path.join(UPLOADS_DIR, filename), buf);
     return `/uploads/${filename}`;
