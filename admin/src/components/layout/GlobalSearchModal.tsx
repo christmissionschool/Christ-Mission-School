@@ -34,7 +34,7 @@ const MODULE_LINKS: Array<{
   { label: 'Admission Form Editor & Sessions', sub: 'Academic year, grades, drag-and-drop fields & fees', to: '/admissions/form-editor', icon: 'admissions', superOnly: true },
   { label: 'Job Applications', sub: 'Teacher & staff applicants, smart fit scores, export', to: '/careers', icon: 'admissions', superOnly: true },
   { label: 'Payments & Donations', sub: 'Fees, donations, offline receipts & export', to: '/payments', icon: 'overview', superOnly: true },
-  { label: 'Web Control (Page Builder)', sub: 'Canva-style visual drag-and-drop editor', to: '/web-control', icon: 'web', superOnly: true },
+  { label: 'Visual Page Editor', sub: 'Edit website pages: text, photos, sections', to: '/web-control', icon: 'web', superOnly: true },
   { label: 'Media Manager', sub: 'School photos, videos & embeds', to: '/media', icon: 'media', superOnly: true },
   { label: 'News & Events', sub: 'Circulars, events & the public News page', to: '/news', icon: 'news', superOnly: false, permission: 'content.edit' },
   { label: 'Life at CMS', sub: 'Pictures, activities & events for the Life at CMS page', to: '/life-at-cms', icon: 'media', superOnly: false, permission: 'content.edit' },

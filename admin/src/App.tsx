@@ -12,7 +12,7 @@ const AdmissionsPage = lazy(() => import('./pages/AdmissionsPage').then((m) => (
 const ConfirmedStudentsPage = lazy(() => import('./pages/ConfirmedStudentsPage').then((m) => ({ default: m.ConfirmedStudentsPage })));
 const ConfirmedStudentProfilePage = lazy(() => import('./pages/ConfirmedStudentProfilePage').then((m) => ({ default: m.ConfirmedStudentProfilePage })));
 const AdmissionFormEditorPage = lazy(() => import('./pages/AdmissionFormEditorPage').then((m) => ({ default: m.AdmissionFormEditorPage })));
-const WebControlPage = lazy(() => import('./pages/WebControlPage').then((m) => ({ default: m.WebControlPage })));
+const VisualEditorPage = lazy(() => import('./pages/VisualEditorPage').then((m) => ({ default: m.VisualEditorPage })));
 const MediaManagerPage = lazy(() => import('./pages/MediaManagerPage').then((m) => ({ default: m.MediaManagerPage })));
 const NewsManagerPage = lazy(() => import('./pages/NewsManagerPage').then((m) => ({ default: m.NewsManagerPage })));
 const SocialLinksPage = lazy(() => import('./pages/SocialLinksPage').then((m) => ({ default: m.SocialLinksPage })));
@@ -210,7 +210,7 @@ export function App() {
                 path="web-control"
                 element={
                   <SuperAdminOnly>
-                    <WebControlPage />
+                    <VisualEditorPage />
                   </SuperAdminOnly>
                 }
               />

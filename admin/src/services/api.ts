@@ -30,6 +30,8 @@ import type {
   SiteSettings,
   SocialLinkConfig,
   WebhookTestResult,
+  VisualPageDocument,
+  VisualPageSummary,
 } from '../types';
 import {
   SEED_ADMISSION_FORM_CONFIG,
@@ -1412,6 +1414,51 @@ export const paymentsApi = {
     const res = await apiFetch<{ data: PaymentRecord }>('/api/admin/payments', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+};
+
+/** Visual Page Editor: edit the real public pages (draft -> publish, with version history). */
+export const visualPagesApi = {
+  async list(): Promise<VisualPageSummary[]> {
+    const res = await apiFetch<{ data: VisualPageSummary[] }>('/api/admin/visual-pages');
+    return res.data;
+  },
+  async get(slug: string): Promise<VisualPageDocument> {
+    const res = await apiFetch<{ data: VisualPageDocument }>(`/api/admin/visual-pages/${encodeURIComponent(slug)}`);
+    return res.data;
+  },
+  async saveDraft(slug: string, region: string, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { draftRegion: string }> {
+    const res = await apiFetch<{ data: VisualPageSummary & { draftRegion: string } }>(
+      `/api/admin/visual-pages/${encodeURIComponent(slug)}/draft`,
+      { method: 'PUT', body: JSON.stringify({ region, expectedUpdatedAt }) }
+    );
+    return res.data;
+  },
+  async discardDraft(slug: string): Promise<VisualPageSummary> {
+    const res = await apiFetch<{ data: VisualPageSummary }>(`/api/admin/visual-pages/${encodeURIComponent(slug)}/draft`, {
+      method: 'DELETE',
+    });
+    return res.data;
+  },
+  async publish(slug: string, region: string, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { publishedRegion: string }> {
+    const res = await apiFetch<{ data: VisualPageSummary & { publishedRegion: string } }>(
+      `/api/admin/visual-pages/${encodeURIComponent(slug)}/publish`,
+      { method: 'POST', body: JSON.stringify({ region, expectedUpdatedAt }) }
+    );
+    return res.data;
+  },
+  async getVersion(slug: string, version: number): Promise<{ version: number; region: string; publishedAt: string; publishedBy: string }> {
+    const res = await apiFetch<{ data: { version: number; region: string; publishedAt: string; publishedBy: string } }>(
+      `/api/admin/visual-pages/${encodeURIComponent(slug)}/history/${version}`
+    );
+    return res.data;
+  },
+  async resetToOriginal(slug: string): Promise<VisualPageSummary> {
+    const res = await apiFetch<{ data: VisualPageSummary }>(`/api/admin/visual-pages/${encodeURIComponent(slug)}/reset`, {
+      method: 'POST',
+      body: '{}',
     });
     return res.data;
   },

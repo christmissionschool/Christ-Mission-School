@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
 const store = require('./server/store');
+const { createVisualPages } = require('./server/visual-pages');
 const { createGatewayEngine } = require('./server/payment-gateway');
 const security = require('./server/security');
 const {
@@ -374,13 +375,17 @@ function publicUser(u) {
 // 1) Vercel (production domain) asks /api/public/maintenance-check from middleware.ts before serving any page.
 // 2) Requests that reach this server directly go through maintenanceGate.
 // Admin portal, /api, /uploads, /assets and static files are never blocked. Public pages show the notice to everyone.
-registerMaintenanceCheck(app, settingsStore);
+// Visual Page Editor: published page edits are served in place of the page's editable region
+const visualPages = createVisualPages({ store, auditLog });
+registerMaintenanceCheck(app, settingsStore, { getPageOverride: visualPages.publishedHtmlForPath });
 // Health check that is never affected by maintenance mode (point Render's health check path here)
 app.get('/healthz', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
 app.use(maintenanceGate(settingsStore));
+app.use(visualPages.middleware());
+visualPages.register(app, requireSuperAdmin);
 
 function makeAuditEntry(actor, action, details) {
   return {

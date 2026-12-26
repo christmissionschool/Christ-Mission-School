@@ -990,3 +990,27 @@ export interface AdmissionEntryPayload {
     proofFileName?: string;
   };
 }
+
+/* ---------------- Visual Page Editor ---------------- */
+export interface VisualPageSummary {
+  slug: string;
+  title: string;
+  path: string;
+  editable: boolean;
+  hasDraft: boolean;
+  draftUpdatedAt: string | null;
+  draftUpdatedBy: string | null;
+  published: { version: number; publishedAt: string; publishedBy: string } | null;
+  /** The site file changed after this edit was published */
+  publishedStale: boolean;
+  draftStale: boolean;
+  history: Array<{ version: number; publishedAt: string; publishedBy: string }>;
+}
+
+export interface VisualPageDocument extends VisualPageSummary {
+  before: string;
+  after: string;
+  originalRegion: string;
+  draftRegion: string | null;
+  publishedRegion: string | null;
+}

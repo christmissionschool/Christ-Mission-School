@@ -547,7 +547,7 @@ function maintenanceGate(settingsStore, { getFormWindow } = {}) {
  * 204 = show the normal page; 503 + HTML = maintenance page; 200 + HTML with X-Admissions-Page: hidden = admissions closed page.
  * Never cached.
  */
-function registerMaintenanceCheck(app, settingsStore, { getFormWindow } = {}) {
+function registerMaintenanceCheck(app, settingsStore, { getFormWindow, getPageOverride } = {}) {
   app.get('/api/public/maintenance-check', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const s = settingsStore.get();
@@ -557,6 +557,19 @@ function registerMaintenanceCheck(app, settingsStore, { getFormWindow } = {}) {
     if (isAdmissionsPagePath(asked)) {
       const why = admissionsClosedReason(s, getFormWindow);
       if (why) return sendAdmissionsClosed(res, s, why.message);
+    }
+    // Visual Page Editor: a published edit of this page -> 200 + the full page HTML
+    if (typeof getPageOverride === 'function' && asked) {
+      let html = null;
+      try {
+        html = getPageOverride(asked);
+      } catch {
+        html = null;
+      }
+      if (html) {
+        res.setHeader('X-Page-Override', 'published');
+        return res.status(200).type('html').send(html);
+      }
     }
     res.status(204).end();
   });

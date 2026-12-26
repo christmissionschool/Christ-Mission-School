@@ -30,13 +30,11 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
-import { admissionsApi, careersApi, newsApi, pagesApi, paymentsApi, socialApi } from '../services/api';
+import { admissionsApi, careersApi, newsApi, paymentsApi, socialApi } from '../services/api';
 import type {
   Admission,
   CareerApplication,
   NewsPost,
-  PageDocument,
-  PageSlug,
   PaymentRecord,
   SeatSummaryRow,
   SocialLinkConfig,
@@ -82,7 +80,6 @@ export function DashboardOverviewPage() {
   const [careers, setCareers] = useState<CareerApplication[]>([]);
   const [ledger, setLedger] = useState<PaymentRecord[]>([]);
   const [news, setNews] = useState<NewsPost[]>([]);
-  const [pages, setPages] = useState<Record<PageSlug, PageDocument> | null>(null);
   const [social, setSocial] = useState<SocialLinkConfig | null>(null);
   const [partial, setPartial] = useState<string[]>([]);
   const [seats, setSeats] = useState<SeatSummaryRow[]>([]);
@@ -93,17 +90,15 @@ export function DashboardOverviewPage() {
       careersApi.list(),
       paymentsApi.list(),
       newsApi.list(),
-      pagesApi.list(),
       socialApi.get(),
       admissionsApi.seats(),
     ])
-      .then(([a, c, p, n, pg, s, st]) => {
+      .then(([a, c, p, n, s, st]) => {
         const failed: string[] = [];
         if (a.status === 'fulfilled') setAdmissions(a.value); else failed.push('admissions');
         if (c.status === 'fulfilled') setCareers(c.value); else failed.push('job applications');
         if (p.status === 'fulfilled') setLedger(p.value); else failed.push('payments');
         if (n.status === 'fulfilled') setNews(n.value);
-        if (pg.status === 'fulfilled') setPages(pg.value);
         if (s.status === 'fulfilled') setSocial(s.value);
         if (st.status === 'fulfilled') setSeats(st.value);
         setPartial(failed);
@@ -204,9 +199,6 @@ export function DashboardOverviewPage() {
   const activePlatforms = social
     ? Object.values(social.platforms).filter((p) => p.enabled).length +
       social.customLinks.filter((c) => c.enabled).length
-    : 0;
-  const publishedPagesCount = pages
-    ? Object.values(pages).filter((p) => p.status === 'Published').length
     : 0;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -426,8 +418,8 @@ export function DashboardOverviewPage() {
                     <Paintbrush className="h-4 w-4" />
                   </span>
                   <div>
-                    <p className="text-sm font-semibold text-slate-900">Web Control Pages</p>
-                    <p className="text-xs text-slate-500">{publishedPagesCount} of 6 pages published</p>
+                    <p className="text-sm font-semibold text-slate-900">Visual Page Editor</p>
+                    <p className="text-xs text-slate-500">Edit website text, photos and sections</p>
                   </div>
                 </div>
                 <ArrowRight className="h-4 w-4 text-slate-400" />
