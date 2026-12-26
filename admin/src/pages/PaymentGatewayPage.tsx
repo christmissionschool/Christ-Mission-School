@@ -35,6 +35,7 @@ import { useToast } from '../context/ToastContext';
 import { KpiSkeletonGrid, TableSkeleton } from '../components/ui/Skeletons';
 import { GatewayLogo } from '../components/payment-gateway/GatewayLogo';
 import { CustomUpiModal } from '../components/payment-gateway/CustomUpiModal';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   INR: '₹',
@@ -103,6 +104,9 @@ export function PaymentGatewayPage() {
   const [data, setData] = useState<PaymentGatewayDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  // Turning off the primary gateway stops online collection: ask first
+  const [confirmDeactivate, setConfirmDeactivate] = useState<PaymentGatewayConfigView | null>(null);
 
   // Unified routing lock prevents concurrent race conditions across primary switch, default selector, and fallback dropdown
   const [routingBusy, setRoutingBusy] = useState(false);
@@ -120,12 +124,11 @@ export function PaymentGatewayPage() {
       try {
         const res = await gatewayApi.list();
         setData(res);
+        setLoadError('');
       } catch (err) {
-        notify(
-          'Could not load payment gateways',
-          err instanceof Error ? err.message : 'Please refresh the page.',
-          'error'
-        );
+        const msg = err instanceof Error ? err.message : 'Please refresh the page.';
+        setLoadError(msg);
+        notify('Could not load payment gateways', msg, 'error');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -164,9 +167,13 @@ export function PaymentGatewayPage() {
     return { total, succeeded, failed, rate };
   }, [data]);
 
-  async function handleTogglePrimary(gw: PaymentGatewayConfigView) {
+  async function handleTogglePrimary(gw: PaymentGatewayConfigView, confirmed = false) {
     if (routingBusy) return;
     const nextActive = !gw.isActive;
+    if (!nextActive && !confirmed) {
+      setConfirmDeactivate(gw);
+      return;
+    }
     if (nextActive && !gw.configured) {
       notify(
         'Configuration Required',
@@ -257,6 +264,26 @@ export function PaymentGatewayPage() {
     } finally {
       setRetryingErrorId(null);
     }
+  }
+
+  if (!data && !loading) {
+    return (
+      <div className="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-xs space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+          <AlertTriangle className="h-6 w-6" />
+        </div>
+        <h2 className="font-display text-2xl font-bold text-[#1E3A5F]">Payment gateways could not be loaded</h2>
+        <p className="text-sm text-slate-500">{loadError || 'Please check your connection and try again.'}</p>
+        <button
+          type="button"
+          onClick={() => void loadDashboard(false)}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#142845] transition"
+        >
+          <RefreshCw className="h-4 w-4 text-[#D4AF37]" />
+          Try Again
+        </button>
+      </div>
+    );
   }
 
   if (loading || !data) {
@@ -456,9 +483,34 @@ export function PaymentGatewayPage() {
         </div>
       </section>
 
+      {/* Security & routing warnings */}
+      {(data.encryptionKeyWarning || data.gateways.some((g) => g.credentialsUnreadable)) && (
+        <section className="space-y-2" aria-label="Payment gateway warnings">
+          {data.gateways
+            .filter((g) => g.credentialsUnreadable)
+            .map((g) => (
+              <div key={`vault-${g.id}`} className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+                <AlertOctagon className="h-4 w-4 shrink-0 mt-0.5" />
+                <p>
+                  <b>{g.displayName}: saved keys can no longer be read.</b> The server's encryption key
+                  (PAYMENT_CONFIG_KEY) has changed since they were saved. Restore the old key, or open the gateway and
+                  enter the keys again.
+                </p>
+              </div>
+            ))}
+          {data.encryptionKeyWarning && (
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <Lock className="h-4 w-4 shrink-0 mt-0.5" />
+              <p>{data.encryptionKeyWarning}</p>
+            </div>
+          )}
+        </section>
+      )}
+
       <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
-        <strong>Online checkout is not connected yet.</strong> Razorpay, Cashfree, PhonePe, PayU and Stripe keys can be saved here,
-        but parents on the website can only pay by school UPI QR or at the office. Verify each UPI payment in your bank statement before marking it Paid.
+        <strong>Online checkout works through Razorpay only.</strong> Parents see &ldquo;Pay Online&rdquo; when Razorpay is switched on here
+        and &ldquo;Razorpay / Cards&rdquo; is ON in Admission Form Editor &rarr; payment settings. Cashfree, PhonePe, PayU and Stripe keys can be
+        saved, but the website does not use them yet. Verify each UPI QR payment in your bank statement before marking it Paid.
       </div>
 
       {/* Warning banner when no primary gateway is active */}
@@ -1004,6 +1056,20 @@ export function PaymentGatewayPage() {
         open={customModalOpen}
         onClose={() => setCustomModalOpen(false)}
         onCreated={(nextDashboard) => setData(nextDashboard)}
+      />
+      <ConfirmModal
+        open={Boolean(confirmDeactivate)}
+        title={`Turn off ${confirmDeactivate?.displayName || 'this gateway'}?`}
+        description="It will stop being the primary payment gateway. Until you switch another gateway on, checkout uses only the fallback gateway, if one is set."
+        confirmLabel="Turn Off Gateway"
+        destructive
+        busy={routingBusy}
+        onCancel={() => setConfirmDeactivate(null)}
+        onConfirm={async () => {
+          const target = confirmDeactivate;
+          setConfirmDeactivate(null);
+          if (target) await handleTogglePrimary(target, true);
+        }}
       />
     </div>
   );

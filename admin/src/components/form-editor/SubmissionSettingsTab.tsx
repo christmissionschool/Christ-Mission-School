@@ -21,8 +21,9 @@ interface SubmissionSettingsTabProps {
   onRestoreSnapshot: (snapshot: AdmissionFormSnapshot) => void;
 }
 
+// Must match the server default: online checkout stays off until switched on here
 const DEFAULT_METHODS = {
-  razorpay: true,
+  razorpay: false,
   upi: true,
   qr: true,
   manualOffline: true,

@@ -54,6 +54,7 @@ const SITE_PAGES = [
   { value: 'admission-status.html', label: 'Application status' },
   { value: 'life-at-cms.html', label: 'Life at CMS' },
   { value: 'news.html', label: 'News' },
+  { value: 'contact.html', label: 'Contact Us' },
   { value: 'careers.html', label: 'Careers' },
 ];
 

@@ -673,6 +673,7 @@
       payMethods.closest(".pay-card") ||
       payMethods.parentElement;
     let activeMethod = "UPI QR";
+    let onMethodChange = null;
 
     function selectMethodTab(methodName) {
       activeMethod = methodName || "";
@@ -684,6 +685,7 @@
       payMethodsRoot.querySelectorAll(".pay-panel").forEach(function (p) {
         p.classList.toggle("is-active", Boolean(activeMethod) && p.getAttribute("data-panel") === activeMethod);
       });
+      if (typeof onMethodChange === "function") onMethodChange(activeMethod);
     }
 
     payMethods.addEventListener("click", function (e) {
@@ -796,6 +798,29 @@
               upiLink.hidden = false;
             }
           }
+          // Razorpay online checkout: shown only when the gateway is switched on AND allowed in the admission settings
+          const online = res && res.data && res.data.onlineCheckout;
+          const onlineTab = payMethods.querySelector('[data-gateway-group="razorpay"]');
+          if (online && online.provider === "razorpay" && allowedGroups.razorpay === true && onlineTab) {
+            onlineConfig = online;
+            onlineTab.style.display = "";
+            const testNote = document.getElementById("payOnlineTestNote");
+            if (testNote) testNote.hidden = !online.testMode;
+            const fee =
+              online.convenienceFeeBearer === "USER"
+                ? online.convenienceFeeType === "FLAT"
+                  ? Number(online.convenienceFeeFlat) || 0
+                  : Math.round(feeAmount * (Number(online.convenienceFeePercent) || 0)) / 100
+                : 0;
+            onlineTotal = Math.round((feeAmount + fee) * 100) / 100;
+            set(
+              "payOnlineAmount",
+              "Amount to pay: ₹" + onlineTotal.toFixed(2) + (fee > 0 ? " (includes ₹" + fee.toFixed(2) + " online convenience fee)" : "")
+            );
+            if (!activeMethod) selectMethodTab("Pay Online");
+            if (payNow) payNow.disabled = false;
+            setPayLabel();
+          }
           const qrImg = document.getElementById("payQrImg");
           const qrBox = document.getElementById("payQrBox");
           const safeQr = meta && safePublicUrl(meta.qrImageUrl, false);
@@ -807,13 +832,24 @@
         })
         .catch(function () {});
 
-      if (payNow) {
+      let onlineConfig = null;
+      let onlineTotal = feeAmount;
+      function setPayLabel() {
+        const online = activeMethod === "Pay Online";
+        // The summary shows what this method will actually charge (online may add a convenience fee)
+        const total = online ? onlineTotal : feeAmount;
+        set("payConvAmt", "₹" + (total - feeAmount).toFixed(2));
+        set("payTotalAmt", "₹" + total.toFixed(2));
+        if (!payNow) return;
         payNow.innerHTML =
           '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
             '<rect x="3" y="6" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/>' +
             '<path d="M3 10h18" stroke="currentColor" stroke-width="1.8"/>' +
-          "</svg> SUBMIT PAYMENT DETAILS (₹" + feeAmount + ")";
+          "</svg> " +
+          (online ? "PAY ₹" + onlineTotal.toFixed(2) + " ONLINE" : "SUBMIT PAYMENT DETAILS (₹" + feeAmount + ")");
       }
+      onMethodChange = setPayLabel;
+      setPayLabel();
 
       function validateMethod() {
         if (!activeMethod) {
@@ -839,8 +875,145 @@
       const processing = document.getElementById("payProcessing");
       const success = document.getElementById("paySuccess");
 
+      /* ---------- Razorpay online checkout ---------- */
+      let razorpayScript = null;
+      function loadRazorpay() {
+        if (window.Razorpay) return Promise.resolve();
+        if (razorpayScript) return razorpayScript;
+        razorpayScript = new Promise(function (resolve, reject) {
+          const tag = document.createElement("script");
+          tag.src = "https://checkout.razorpay.com/v1/checkout.js";
+          tag.async = true;
+          tag.onload = function () { window.Razorpay ? resolve() : reject(new Error("unavailable")); };
+          tag.onerror = function () { razorpayScript = null; reject(new Error("blocked")); };
+          document.head.appendChild(tag);
+        });
+        return razorpayScript;
+      }
+
+      function onlineMsg(text) {
+        const el = document.getElementById("payOnlineMsg");
+        if (el) el.textContent = text || "";
+      }
+
+      function postJson(url, body) {
+        return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (data) {
+            if (!r.ok || !data.success) throw new Error((data && data.message) || "Server returned " + r.status);
+            return data.data;
+          });
+        });
+      }
+
+      const rawPhone10 = String(parentPhone || "").replace(/\D/g, "").slice(-10);
+      const accessFields = { applicationId: record.id, checkoutToken: checkoutToken, phone: rawPhone10.length === 10 ? rawPhone10 : undefined };
+
+      function showOnlineResult(result) {
+        const title = document.getElementById("paySuccessTitle");
+        const msg = document.getElementById("paySuccessMsg");
+        const amountText = "₹" + Number(result.amount || onlineTotal).toFixed(2);
+        if (result.status === "paid") {
+          if (title) title.textContent = "Payment Successful";
+          if (msg) msg.textContent = "Your fee has been paid and confirmed." + (result.receiptNumber ? " Receipt No. " + result.receiptNumber + "." : "");
+          set("recAmountPaid", amountText + " (paid)");
+          try {
+            sessionStorage.removeItem("cms_pending_submission");
+            sessionStorage.setItem("cms_latest_receipt", JSON.stringify({
+              id: record.id, phone: rawPhone10.length === 10 ? rawPhone10 : undefined,
+              studentName: record.student && record.student.fullName, submittedMode: "paid",
+              transactionId: result.reference, receiptNumber: result.receiptNumber || "",
+            }));
+          } catch (_) {}
+        } else if (result.status === "pending") {
+          if (title) title.textContent = "Payment Received — Confirming";
+          if (msg) msg.textContent = "Razorpay has received your payment and is completing it. Your application will show Paid within a few minutes. Please do not pay again.";
+          set("recAmountPaid", amountText + " (being confirmed)");
+        } else {
+          if (title) title.textContent = "Test Payment Completed";
+          if (msg) msg.textContent = "Razorpay is in Test mode, so no real money was taken. This application is still unpaid.";
+          set("recAmountPaid", amountText + " (TEST — not a real payment)");
+        }
+        set("recRef", result.reference);
+        set("recMethod", "Online (Razorpay)");
+        set("recAppId", record.id);
+        set("recTime", fmtDate(result.paidAt || new Date().toISOString()));
+        const trackLink = document.getElementById("paySuccessPrimary");
+        if (trackLink) {
+          trackLink.href = "/admission-status?id=" + encodeURIComponent(record.id) + (result.status === "paid" ? "&submitted=paid" : "");
+        }
+        success.hidden = false;
+      }
+
+      function startOnlinePayment() {
+        onlineMsg("");
+        payNow.disabled = true;
+        processing.hidden = false;
+        let order = null;
+        loadRazorpay()
+          .catch(function () {
+            throw new Error("The secure payment window could not be loaded. Check your internet connection, or pay by UPI QR.");
+          })
+          .then(function () { return postJson("/api/payment/razorpay/order", accessFields); })
+          .then(function (o) {
+            order = o;
+            processing.hidden = true;
+            let settled = false;
+            const rzp = new window.Razorpay({
+              key: order.keyId,
+              amount: order.amount,
+              currency: order.currency,
+              order_id: order.orderId,
+              name: order.name,
+              description: order.description,
+              prefill: { name: order.prefillName || "" },
+              notes: { applicationId: record.id },
+              theme: { color: "#1E3A5F" },
+              handler: function (resp) {
+                settled = true;
+                processing.hidden = false;
+                postJson("/api/payment/razorpay/verify", Object.assign({}, accessFields, {
+                  razorpay_order_id: resp.razorpay_order_id,
+                  razorpay_payment_id: resp.razorpay_payment_id,
+                  razorpay_signature: resp.razorpay_signature,
+                }))
+                  .then(function (result) {
+                    processing.hidden = true;
+                    showOnlineResult(result);
+                  })
+                  .catch(function (err) {
+                    processing.hidden = true;
+                    payNow.disabled = false;
+                    onlineMsg(err.message);
+                    alert(err.message);
+                  });
+              },
+              modal: {
+                ondismiss: function () {
+                  if (settled) return;
+                  payNow.disabled = false;
+                  onlineMsg("Payment window closed. No fee was recorded. You can try again.");
+                },
+              },
+            });
+            rzp.on("payment.failed", function (r) {
+              const reason = (r && r.error && r.error.description) || "The payment did not go through.";
+              onlineMsg(reason + " You can try again with another method.");
+            });
+            rzp.open();
+          })
+          .catch(function (err) {
+            processing.hidden = true;
+            payNow.disabled = false;
+            onlineMsg(err.message);
+          });
+      }
+
       if (payNow) {
         payNow.addEventListener("click", function () {
+          if (activeMethod === "Pay Online") {
+            if (onlineConfig) startOnlinePayment();
+            return;
+          }
           if (!validateMethod()) return;
           const reference =
             activeMethod === "UPI QR"

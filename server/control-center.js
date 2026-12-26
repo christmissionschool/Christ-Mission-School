@@ -65,8 +65,17 @@ function createAuditLog(dataDir) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
       cache = Array.isArray(parsed) ? parsed : [];
-    } catch {
+    } catch (err) {
       cache = [];
+      // An unreadable audit file must never be overwritten by the next entry: keep it aside for recovery
+      if (!err || err.code !== 'ENOENT') {
+        try {
+          fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+          console.error('Audit log file could not be read and was kept aside for recovery:', err && err.message);
+        } catch {
+          /* nothing to keep */
+        }
+      }
     }
     return cache;
   }

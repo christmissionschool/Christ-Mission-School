@@ -66,7 +66,7 @@ export function SiteEnquiriesPage() {
         <div>
           <h1 className="text-lg font-semibold text-slate-900">Website Messages</h1>
           <p className="text-xs text-slate-500">
-            Sent through enquiry forms added with the Visual Page Editor. {newCount ? `${newCount} new.` : ''}
+            Sent through the “Send us a message” form on the website. {newCount ? `${newCount} new.` : ''}
           </p>
         </div>
         <button type="button" onClick={load} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
@@ -92,7 +92,7 @@ export function SiteEnquiriesPage() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
           <Inbox className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-2 text-sm font-semibold text-slate-700">No messages{filter !== 'All' || query ? ' match' : ' yet'}</p>
-          <p className="text-xs text-slate-500">Add an “Enquiry form” to a page in the Visual Page Editor to start receiving messages.</p>
+          <p className="text-xs text-slate-500">Messages sent through the “Send us a message” form on the website’s Contact Us page will appear here.</p>
         </div>
       ) : (
         <ul className="space-y-2.5">

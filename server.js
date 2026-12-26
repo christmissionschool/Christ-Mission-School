@@ -2767,6 +2767,16 @@ app.post('/api/admin/audit-log/cleanup', requireSuperAdmin, (req, res) => {
   });
 });
 
+// Payment settings change only through the admin app's JSON requests: refuse HTML-form posts (CSRF hardening)
+app.use('/api/admin/payment-gateways', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (req.method === 'DELETE' && !req.headers['content-length'] && !req.headers['transfer-encoding']) return next();
+  if (!req.is('application/json')) {
+    return res.status(415).json({ success: false, message: 'Payment gateway changes must be sent as JSON.' });
+  }
+  next();
+});
+
 app.get('/api/admin/payment-gateways', requireSuperAdmin, (req, res) => {
   const origin = getRequestOrigin(req);
   const dashboard = gatewayEngine.getAdminDashboard(origin);
@@ -3053,6 +3063,267 @@ app.post('/api/payment/initiate', paymentInitLimiter, async (req, res) => {
   }
 });
 
+/** A receipt number that is not already used by another application. */
+function newReceiptNumber(list) {
+  const year = new Date().getFullYear();
+  for (let i = 0; i < 20; i += 1) {
+    const candidate = `CMS-RCPT-${year}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    if (!list.some((a) => a && a.payment && a.payment.receiptNumber === candidate)) return candidate;
+  }
+  return `CMS-RCPT-${year}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * Marks an application's fee Paid after a payment was confirmed with the provider. Idempotent.
+ * Returns { status: 'paid' | 'already_paid' | 'not_found' | 'mismatch', ... }.
+ */
+function settleAdmissionPayment(appId, opts) {
+  const list = store.getAdmissions();
+  const idx = list.findIndex((a) => String(a.id).toLowerCase() === String(appId).toLowerCase());
+  if (idx === -1 || !list[idx].payment) return { status: 'not_found' };
+  const admPay = list[idx].payment;
+  if (admPay.status === 'Paid') return { status: 'already_paid', payment: admPay };
+  const expectedDue =
+    admPay.status === 'Partially Paid' && Number(admPay.balanceDue) > 0 ? Number(admPay.balanceDue) : Number(admPay.amount || 0);
+  const expectedCurrency = String(admPay.currency || opts.defaultCurrency || 'INR').toUpperCase();
+  const amountMatches = Number(opts.amount) > 0 && Number(opts.amount) + 0.01 >= expectedDue;
+  const currencyMatches = String(opts.currency || '').toUpperCase() === expectedCurrency;
+  if (!amountMatches || !currencyMatches) return { status: 'mismatch', expectedDue, expectedCurrency };
+
+  const nowIso = new Date().toISOString();
+  admPay.status = 'Paid';
+  admPay.method = opts.method;
+  admPay.reference = opts.reference;
+  admPay.paidAt = nowIso;
+  admPay.verifiedBy = opts.verifiedBy;
+  admPay.verifiedAt = nowIso;
+  if (opts.autoReceipt && !admPay.receiptNumber) admPay.receiptNumber = newReceiptNumber(list);
+  list[idx].submissionState = 'Submitted (Paid)';
+  if (admPay.amountTotal !== undefined) {
+    admPay.amountPaid = Number(admPay.amountTotal) || 0;
+    admPay.balanceDue = 0;
+  }
+  list[idx].auditLog = [
+    {
+      id: `aud-pay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      timestamp: nowIso,
+      actorId: opts.actorId,
+      actorName: opts.actorName,
+      actorRole: 'admission_admin',
+      action: opts.action,
+      details: `${opts.sourceLabel} marked payment as Paid (${String(opts.currency).toUpperCase()} ${opts.amount}, Ref: ${opts.reference}${admPay.receiptNumber ? `, Receipt: ${admPay.receiptNumber}` : ''}).`,
+    },
+    ...(Array.isArray(list[idx].auditLog) ? list[idx].auditLog : []),
+  ];
+  store.saveAdmissions(list);
+  return { status: 'paid', payment: admPay };
+}
+
+/** Payment settings of the admission session parents currently apply to. */
+function getActiveSubmissionSettings() {
+  const formCfg = store.getAdmissionFormConfig();
+  const sess =
+    (formCfg.publishedSessions && formCfg.publishedSessions[formCfg.activeSessionId]) ||
+    (formCfg.sessions || []).find((x) => x.id === formCfg.activeSessionId) ||
+    (formCfg.sessions || [])[0];
+  return (sess && sess.submission) || {};
+}
+
+/** Loads the application for a public checkout request and checks the parent's checkout link. */
+function loadCheckoutApplication(req) {
+  const body = req.body || {};
+  const appId = security.str(body.applicationId, 60);
+  const app_ = appId ? store.getAdmissions().find((a) => String(a.id).toLowerCase() === appId.toLowerCase()) : null;
+  if (!app_ || !hasValidCheckoutAccess(app_, body.checkoutToken, body.phone)) {
+    return { error: 'Please open the payment link from your application confirmation or the Application Status Tracker.', status: 403 };
+  }
+  return { app: app_ };
+}
+
+const RAZORPAY_ORDER_REUSE_MS = 30 * 60 * 1000;
+
+// Step 1 of Razorpay Checkout: a real order for the fee on the application record (never an amount from the browser)
+app.post('/api/payment/razorpay/order', paymentInitLimiter, async (req, res) => {
+  const loaded = loadCheckoutApplication(req);
+  if (loaded.error) return res.status(loaded.status).json({ success: false, message: loaded.error });
+  const app_ = loaded.app;
+  const pay = app_.payment || {};
+  if (['Paid', 'Free', 'Free / Waived'].includes(pay.status)) {
+    return res.status(409).json({ success: false, message: 'The fee for this application is already settled.' });
+  }
+  if (pay.status === 'Verification Pending') {
+    return res.status(409).json({
+      success: false,
+      message: 'A payment reference has already been submitted and is awaiting verification by the school office.',
+    });
+  }
+  const submission = getActiveSubmissionSettings();
+  const methods = submission.paymentMethods || {};
+  const gw = gatewayEngine.getRazorpayCheckoutGateway();
+  if (!gw || submission.paymentEnabled === false || methods.razorpay !== true) {
+    return res.status(503).json({ success: false, message: 'Online payment is not available right now. Please pay by UPI QR or at the school office.' });
+  }
+  const due = Number(pay.status === 'Partially Paid' && Number(pay.balanceDue) > 0 ? pay.balanceDue : pay.amount || 0);
+  if (!Number.isFinite(due) || due < 1 || due > 500000) {
+    return res.status(400).json({ success: false, message: 'No payable fee was found for this application.' });
+  }
+  const mode = gw.isTestMode ? 'test' : 'live';
+  const fee = gatewayEngine.calculateConvenienceFee(due, gw);
+  const parentName = security.str((app_.parent && (app_.parent.fatherName || app_.parent.motherName)) || '', 120);
+
+  // Reuse the parent's recent unpaid order so repeated taps do not create a pile of orders
+  const now = Date.now();
+  const reusable = store.getPayments().find(
+    (p) =>
+      p &&
+      /^order_/.test(String(p.id)) &&
+      p.source === 'gateway' &&
+      p.status === 'Initiated' &&
+      String(p.admissionId || '').toLowerCase() === String(app_.id).toLowerCase() &&
+      p.gatewayMode === mode &&
+      Math.abs(Number(p.amount) - fee.totalAmount) < 0.005 &&
+      now - new Date(p.createdAt).getTime() < RAZORPAY_ORDER_REUSE_MS
+  );
+  let order;
+  if (reusable) {
+    order = {
+      orderId: reusable.id,
+      keyId: gatewayEngine.getRazorpayKeyId(mode),
+      amountPaise: Math.round(Number(reusable.amount) * 100),
+      currency: reusable.currency || gw.currency || 'INR',
+      mode,
+      feeBreakdown: fee,
+    };
+  } else {
+    try {
+      order = await gatewayEngine.createRazorpayOrder({ amount: due, applicationId: app_.id, customerName: parentName });
+    } catch (err) {
+      return res.status(err.status || 502).json({ success: false, message: err.message });
+    }
+    ledger.recordInitiated({
+      orderId: order.orderId,
+      amount: order.amountPaise / 100,
+      currency: order.currency,
+      purpose: `Admission Application Fee — ${app_.id}`,
+      name: parentName || (app_.student && app_.student.fullName) || 'Parent',
+      method: gw.displayName,
+      admissionId: app_.id,
+      gatewayMode: order.mode,
+    });
+  }
+  return res.json({
+    success: true,
+    data: {
+      keyId: order.keyId,
+      orderId: order.orderId,
+      amount: order.amountPaise,
+      currency: order.currency,
+      testMode: order.mode === 'test',
+      feeBreakdown: order.feeBreakdown,
+      name: 'Christ Mission School',
+      description: `Admission fee · ${app_.id}`,
+      prefillName: parentName,
+    },
+  });
+});
+
+// Step 2: the browser hands over what Razorpay returned; the server checks the signature AND asks Razorpay itself
+app.post('/api/payment/razorpay/verify', paymentInitLimiter, async (req, res) => {
+  const startMs = Date.now();
+  const loaded = loadCheckoutApplication(req);
+  if (loaded.error) return res.status(loaded.status).json({ success: false, message: loaded.error });
+  const app_ = loaded.app;
+  const body = req.body || {};
+  const orderId = security.str(body.razorpay_order_id, 60);
+  const paymentId = security.str(body.razorpay_payment_id, 60);
+  const signature = security.str(body.razorpay_signature, 200);
+  if (!/^order_[A-Za-z0-9]{6,40}$/.test(orderId) || !/^pay_[A-Za-z0-9]{6,40}$/.test(paymentId) || !/^[a-f0-9]{64}$/i.test(signature)) {
+    return res.status(400).json({ success: false, message: 'The payment response was incomplete. If money was deducted, it will be confirmed automatically.' });
+  }
+  const entry = store.getPayments().find((p) => p && p.id === orderId);
+  if (!entry || entry.source !== 'gateway' || String(entry.admissionId || '').toLowerCase() !== String(app_.id).toLowerCase()) {
+    return res.status(400).json({ success: false, message: 'This payment does not belong to this application.' });
+  }
+  const mode = entry.gatewayMode === 'live' ? 'live' : 'test';
+  const logFailure = (errorCode, errorMessage) =>
+    gatewayEngine.recordTransactionEvent({
+      kind: 'checkout',
+      providerName: 'razorpay',
+      status: 'failed',
+      amount: Number(entry.amount) || 0,
+      latencyMs: Date.now() - startMs,
+      orderId,
+      applicationId: app_.id,
+      errorCode,
+      errorMessage,
+      actionableHint: 'Check the payment in the Razorpay Dashboard before confirming it manually.',
+      retryable: false,
+    });
+
+  if (!gatewayEngine.verifyRazorpayCheckoutSignature({ orderId, paymentId, signature, mode })) {
+    logFailure('INVALID_CHECKOUT_SIGNATURE', `Checkout signature for ${paymentId} did not match.`);
+    return res.status(400).json({ success: false, message: 'The payment could not be verified. If money was deducted, it will be confirmed automatically or refunded by Razorpay.' });
+  }
+  const fetched = await gatewayEngine.fetchRazorpayPayment(paymentId, mode);
+  if (fetched.error) {
+    logFailure('PAYMENT_LOOKUP_FAILED', fetched.error);
+    return res.status(502).json({
+      success: false,
+      message: 'Your payment could not be confirmed yet. If money was deducted, it will be confirmed automatically within a few minutes. Please do not pay again.',
+    });
+  }
+  const payment = fetched.payment;
+  const expectedPaise = Math.round(Number(entry.amount) * 100);
+  const currency = String(payment.currency || '').toUpperCase();
+  if (payment.order_id !== orderId || Number(payment.amount) !== expectedPaise || currency !== String(entry.currency || 'INR').toUpperCase()) {
+    logFailure('PAYMENT_MISMATCH', `Razorpay payment ${paymentId} (order ${payment.order_id}, ${currency} ${Number(payment.amount) / 100}) does not match order ${orderId}.`);
+    return res.status(400).json({ success: false, message: 'The payment details did not match this application. Please contact the school office.' });
+  }
+  if (payment.status === 'authorized') {
+    // Money is reserved; Razorpay captures it shortly and the webhook then marks the fee Paid
+    return res.status(202).json({ success: true, data: { status: 'pending', reference: paymentId } });
+  }
+  if (payment.status !== 'captured') {
+    logFailure('PAYMENT_NOT_CAPTURED', `Razorpay reports payment ${paymentId} as "${String(payment.status).slice(0, 20)}".`);
+    return res.status(400).json({ success: false, message: 'The payment was not completed. No fee was recorded; you can try again.' });
+  }
+  const amount = expectedPaise / 100;
+  if (mode === 'test') {
+    // Sandbox money never settles a real fee (and never touches the payments ledger)
+    gatewayEngine.recordTransactionEvent({ kind: 'test', providerName: 'razorpay', status: 'success', amount, latencyMs: Date.now() - startMs, orderId, applicationId: app_.id, eventName: 'checkout.verified (test mode)' });
+    return res.json({ success: true, data: { status: 'test', testMode: true, reference: paymentId, amount, currency } });
+  }
+  const gw = gatewayEngine.getRazorpayCheckoutGateway() || { displayName: 'Razorpay', autoGenerateReceipt: true };
+  const settled = settleAdmissionPayment(app_.id, {
+    amount,
+    currency,
+    reference: paymentId,
+    method: gw.displayName || 'Razorpay',
+    verifiedBy: 'Razorpay checkout (server-verified)',
+    autoReceipt: gw.autoGenerateReceipt !== false,
+    actorId: 'razorpay-checkout',
+    actorName: 'Razorpay Checkout',
+    action: 'Online Payment Confirmed',
+    sourceLabel: 'Razorpay payment verified with Razorpay',
+  });
+  ledger.recordGatewayResult({ orderId, success: true, amount, bankRef: paymentId });
+  if (settled.status === 'mismatch' || settled.status === 'not_found') {
+    logFailure('FEE_CHANGED', `Paid ${currency} ${amount} but the application now expects ${settled.expectedCurrency || ''} ${settled.expectedDue || ''}.`);
+    return res.status(409).json({ success: false, message: 'Your payment was received, but the fee on your application has changed. The school office will contact you.' });
+  }
+  return res.json({
+    success: true,
+    data: {
+      status: 'paid',
+      reference: paymentId,
+      amount,
+      currency,
+      receiptNumber: settled.payment.receiptNumber || '',
+      paidAt: settled.payment.paidAt,
+    },
+  });
+});
+
 // Bounded in-memory deduplication set for processed webhook event keys
 const processedWebhookKeys = new Set();
 function markWebhookProcessed(key) {
@@ -3129,24 +3400,9 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     });
   }
 
-  // Reject webhooks for gateways that are neither Primary Active nor Secondary Fallback
   const gw = verification.gateway;
-  if (!gw || (!gw.isActive && !gw.isFallback)) {
-    gatewayEngine.recordTransactionEvent({
-      kind: 'webhook',
-      providerName,
-      status: 'failed',
-      latencyMs: Date.now() - startMs,
-      errorCode: 'GATEWAY_INACTIVE',
-      errorMessage: `Webhook rejected because ${gw ? gw.displayName : providerName} is not active or configured as fallback.`,
-      actionableHint: 'Activate the gateway in Payment Gateways before receiving live webhook events.',
-      retryable: false,
-    });
-    return res.status(403).json({
-      success: false,
-      message: 'Webhook ignored: payment gateway is currently inactive.',
-    });
-  }
+  // Signed with the Test-mode secret: sandbox money, which must never settle a real fee
+  const isTestWebhook = verification.verifiedMode === 'test';
 
   let eventBody = req.body || {};
   // PhonePe wraps its JSON payload base64-encoded inside `body.response`
@@ -3171,11 +3427,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
   const eventName = String(pick('event', 'type', 'code', 'status') || 'webhook.received').slice(0, 80);
   const eventKey = eventName.trim().toLowerCase();
   const dedupeId = String(
-    pick('id', 'payload.payment.entity.id', 'data.object.id', 'data.payment.cf_payment_id', 'data.transactionId')
+    pick('id', 'payload.payment.entity.id', 'data.object.id', 'data.payment.cf_payment_id', 'data.transactionId', 'mihpayid')
   ).trim();
-  if (dedupeId && markWebhookProcessed(`${providerName}:${eventKey}:${dedupeId}`)) {
-    return res.json({ success: true, verified: true, duplicate: true, providerName, eventName });
-  }
 
   const appId = String(
     pick(
@@ -3186,7 +3439,8 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
       'data.object.metadata.applicationId',
       'data.object.client_reference_id',
       'data.order.order_tags.applicationId',
-      'data.merchantTransactionId'
+      'data.merchantTransactionId',
+      providerName === 'payu' ? 'udf1' : ''
     )
   ).trim();
 
@@ -3236,16 +3490,44 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
       'payload.payment.entity.id',
       'data.object.id',
       'data.order.order_id',
-      'data.merchantTransactionId'
+      'data.merchantTransactionId',
+      providerName === 'payu' ? 'txnid' : ''
     ) || appId
   ).slice(0, 80);
 
   const ledgerEntry = orderRef ? store.getPayments().find((p) => p && p.id === orderRef) : null;
 
+  // Reject webhooks for gateways that are neither Primary Active nor Secondary Fallback, except for an order that
+  // was started through this gateway before it was switched off (the parent has already paid)
+  const startedHere =
+    ledgerEntry && ledgerEntry.source === 'gateway' && [gw.displayName, gw.providerName].includes(ledgerEntry.method);
+  if (!gw.isActive && !gw.isFallback && !startedHere) {
+    gatewayEngine.recordTransactionEvent({
+      kind: 'webhook',
+      providerName,
+      status: 'failed',
+      latencyMs: Date.now() - startMs,
+      orderId: orderRef,
+      applicationId: appId,
+      errorCode: 'GATEWAY_INACTIVE',
+      errorMessage: `Webhook rejected because ${gw.displayName} is not active or configured as fallback, and no order was started through it.`,
+      actionableHint: 'Activate the gateway in Payment Gateways before receiving live webhook events.',
+      retryable: false,
+    });
+    return res.status(403).json({
+      success: false,
+      message: 'Webhook ignored: payment gateway is currently inactive.',
+    });
+  }
+  // Count a notification as processed only once it is accepted, so a provider retry after a rejection still works
+  if (dedupeId && markWebhookProcessed(`${providerName}:${isTestWebhook ? 'test' : 'live'}:${eventKey}:${dedupeId}`)) {
+    return res.json({ success: true, verified: true, duplicate: true, providerName, eventName });
+  }
+
   gatewayEngine.recordWebhookEventReceived(providerName, eventName);
   gatewayEngine.recordTransactionEvent({
     kind: 'webhook',
-    eventName,
+    eventName: isTestWebhook ? `${eventName} (test mode)`.slice(0, 80) : eventName,
     providerName,
     status: isFailed ? 'failed' : isSuccess ? 'success' : 'pending',
     amount: resolvedAmount,
@@ -3270,83 +3552,52 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     retryable: isFailed,
   });
 
-  if (appId && isSuccess) {
-    const list = store.getAdmissions();
-    const idx = list.findIndex((a) => String(a.id).toLowerCase() === String(appId).toLowerCase());
-    if (idx !== -1 && list[idx].payment && list[idx].payment.status !== 'Paid') {
-      const admPay = list[idx].payment;
-      const expectedDue =
-        admPay.status === 'Partially Paid' && Number(admPay.balanceDue) > 0
-          ? Number(admPay.balanceDue)
-          : Number(admPay.amount || 0);
-      const expectedCurrency = String(admPay.currency || gw.currency || 'INR').toUpperCase();
-      const modeMatches = !gw.isTestMode || (ledgerEntry && ledgerEntry.gatewayMode === 'test');
-      const amountMatches = resolvedAmount > 0 && resolvedAmount + 0.01 >= expectedDue;
-      const currencyMatches = resolvedCurrency === expectedCurrency;
-
-      if (!modeMatches || !amountMatches || !currencyMatches) {
-        gatewayEngine.recordTransactionEvent({
-          kind: 'webhook',
-          eventName,
-          providerName,
-          status: 'failed',
-          amount: resolvedAmount,
-          latencyMs: Date.now() - startMs,
-          orderId: orderRef,
-          applicationId: appId,
-          errorCode: !modeMatches ? 'TEST_MODE_WEBHOOK_BLOCKED' : 'AMOUNT_OR_CURRENCY_MISMATCH',
-          errorMessage: !modeMatches
-            ? `Blocked Test-mode webhook from marking admission ${appId} Paid without a matching test checkout order.`
-            : `Webhook amount/currency (${resolvedCurrency} ${resolvedAmount}) did not match expected (${expectedCurrency} ${expectedDue}) for ${appId}.`,
-          actionableHint: 'Inspect the payment amount, currency, and gateway Live/Test mode before confirming manually.',
-          retryable: false,
-        });
-      } else {
-        const ref = String(
-          pick(
-            'transactionId',
-            'paymentId',
-            'payload.payment.entity.id',
-            'data.object.payment_intent',
-            'data.object.id',
-            'data.payment.cf_payment_id',
-            'data.transactionId'
-          ) || `WH-${Date.now()}`
-        ).slice(0, 80);
-        const nowIso = new Date().toISOString();
-        list[idx].payment.status = 'Paid';
-        list[idx].payment.method = gw.displayName || providerName;
-        list[idx].payment.reference = ref;
-        list[idx].payment.paidAt = nowIso;
-        list[idx].payment.verifiedBy = `${providerName} webhook`;
-        list[idx].payment.verifiedAt = nowIso;
-        if (gw.autoGenerateReceipt !== false && !list[idx].payment.receiptNumber) {
-          const year = new Date().getFullYear();
-          list[idx].payment.receiptNumber = `CMS-RCPT-${year}-${String(Date.now()).slice(-5)}`;
-        }
-        list[idx].submissionState = 'Submitted (Paid)';
-        if (list[idx].payment.amountTotal !== undefined) {
-          list[idx].payment.amountPaid = Number(list[idx].payment.amountTotal) || 0;
-          list[idx].payment.balanceDue = 0;
-        }
-        list[idx].auditLog = [
-          {
-            id: `aud-wh-${Date.now()}`,
-            timestamp: nowIso,
-            actorId: 'webhook',
-            actorName: `${providerName} Webhook`,
-            actorRole: 'admission_admin',
-            action: 'Webhook Payment Confirmed',
-            details: `Verified webhook (${eventName}) marked payment as Paid (${resolvedCurrency} ${resolvedAmount}, Ref: ${ref}${list[idx].payment.receiptNumber ? `, Receipt: ${list[idx].payment.receiptNumber}` : ''}).`,
-          },
-          ...(Array.isArray(list[idx].auditLog) ? list[idx].auditLog : []),
-        ];
-        store.saveAdmissions(list);
-      }
+  if (appId && isSuccess && !isTestWebhook) {
+    const ref = String(
+      pick(
+        'transactionId',
+        'paymentId',
+        'payload.payment.entity.id',
+        'data.object.payment_intent',
+        'data.object.id',
+        'data.payment.cf_payment_id',
+        'data.transactionId',
+        providerName === 'payu' ? 'mihpayid' : ''
+      ) || `WH-${Date.now()}`
+    ).slice(0, 80);
+    const settled = settleAdmissionPayment(appId, {
+      amount: resolvedAmount,
+      currency: resolvedCurrency,
+      defaultCurrency: gw.currency,
+      reference: ref,
+      method: gw.displayName || providerName,
+      verifiedBy: `${providerName} webhook`,
+      autoReceipt: gw.autoGenerateReceipt !== false,
+      actorId: 'webhook',
+      actorName: `${providerName} Webhook`,
+      action: 'Webhook Payment Confirmed',
+      sourceLabel: `Verified webhook (${eventName})`,
+    });
+    if (settled.status === 'mismatch') {
+      gatewayEngine.recordTransactionEvent({
+        kind: 'webhook',
+        eventName,
+        providerName,
+        status: 'failed',
+        amount: resolvedAmount,
+        latencyMs: Date.now() - startMs,
+        orderId: orderRef,
+        applicationId: appId,
+        errorCode: 'AMOUNT_OR_CURRENCY_MISMATCH',
+        errorMessage: `Webhook amount/currency (${resolvedCurrency} ${resolvedAmount}) did not match expected (${settled.expectedCurrency} ${settled.expectedDue}) for ${appId}.`,
+        actionableHint: 'Inspect the payment amount, currency, and gateway Live/Test mode before confirming manually.',
+        retryable: false,
+      });
     }
   }
 
-  if (orderRef) {
+  // Test-mode notifications never change the payments ledger either
+  if (orderRef && !isTestWebhook) {
     ledger.recordGatewayResult({
       orderId: orderRef,
       success: isSuccess,
@@ -3355,7 +3606,7 @@ app.post('/api/webhooks/:gateway', webhookLimiter, (req, res) => {
     });
   }
 
-  return res.json({ success: true, verified: true, providerName, eventName });
+  return res.json({ success: true, verified: true, testMode: isTestWebhook, providerName, eventName });
 });
 
 function decryptSibPayload(hexCiphertext, key) {
@@ -3478,6 +3729,8 @@ const PUBLIC_STATIC_FILES = {
   '/admission-status': 'admission-status.html',
   '/admission-status.html': 'admission-status.html',
   '/careers.html': 'careers.html',
+  '/contact': 'contact.html',
+  '/contact.html': 'contact.html',
   '/careers-apply.html': 'careers-apply.html',
   '/life-at-cms.html': 'life-at-cms.html',
   '/news.html': 'news.html',

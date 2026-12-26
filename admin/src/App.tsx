@@ -191,7 +191,10 @@ export function App() {
               <Route path="confirmed-students" element={<ConfirmedStudentsPage />} />
               <Route path="confirmed-students/:studentId" element={<ConfirmedStudentProfilePage />} />
               <Route path="profile" element={<ProfilePage />} />
-              <Route path="website-messages" element={<SiteEnquiriesPage />} />
+              <Route
+                path="website-messages"
+                element={<SiteEnquiriesPage />}
+              />
               <Route
                 path="careers"
                 element={
