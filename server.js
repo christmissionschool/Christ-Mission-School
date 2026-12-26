@@ -17,6 +17,7 @@ const {
   createSettingsStore,
   cleanSettings,
   publicSettings,
+  admissionsState,
   maintenanceGate,
   registerMaintenanceCheck,
 } = require('./server/control-center');
@@ -1353,8 +1354,9 @@ app.post('/api/public/admissions', publicSubmitLimiter, (req, res) => {
   if (!raw.student || !raw.student.fullName) {
     return res.status(400).json({ success: false, message: 'Missing student details.' });
   }
-  // The Super Admin has hidden the admission form page: refuse new applications too
-  if (!settingsStore.get().admissionsPage.enabled) {
+  // Site Settings: admission page hidden, or "Online admissions" set to Closed -> refuse new applications
+  const siteAdmissions = admissionsState(settingsStore.get());
+  if (siteAdmissions === 'closed') {
     return res.status(403).json({ success: false, message: 'Admissions are currently closed.' });
   }
   // Never trust the browser for id, status or payment: clean and validate every field
@@ -1383,6 +1385,7 @@ app.post('/api/public/admissions', publicSubmitLimiter, (req, res) => {
     }
     isWaitlistWindow = w.status === 'waitlist';
   }
+  if (siteAdmissions === 'waitlist') isWaitlistWindow = true;
 
   // Fee & grade eligibility are always validated on the server from the Super Admin's settings
   const chosenClass = clean.student.classApplying;

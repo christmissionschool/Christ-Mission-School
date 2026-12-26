@@ -340,7 +340,8 @@ function publicSettings(s) {
     school: s.school,
     academicYear: s.academicYear,
     admissionsBanner: s.admissionsBanner,
-    admissionsPage: { enabled: s.admissionsPage.enabled },
+    // enabled=false whenever admissions are closed by either control, so the website hides Admissions links
+    admissionsPage: { enabled: admissionsState(s) !== 'closed' },
     sections: s.sections,
   };
 }
@@ -458,6 +459,20 @@ function sendAdmissionsClosed(res, s) {
   res.type('html').send(admissionsClosedPage(s));
 }
 
+/**
+ * Whether online admissions are open, from Site Settings. Closed when the admission page is hidden, or when
+ * "Online admissions" is set to Closed with "Apply this admissions setting" ticked. Waitlist accepts applications
+ * but marks them for review.
+ */
+function admissionsState(s) {
+  if (!s.admissionsPage.enabled) return 'closed';
+  if (s.admissionsBanner && s.admissionsBanner.enabled) {
+    if (s.admissionsBanner.status === 'Closed') return 'closed';
+    if (s.admissionsBanner.status === 'Waitlist') return 'waitlist';
+  }
+  return 'open';
+}
+
 /** The public admission form page (the status tracker and payment page stay open for existing applicants). */
 function isAdmissionsPagePath(rawPath) {
   let p = rawPath || '/';
@@ -501,7 +516,7 @@ function maintenanceGate(settingsStore) {
     if (/^Render\//i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = settingsStore.get(); // read from disk on every request: a toggle applies at once
     if (s.maintenance.enabled) return sendMaintenance(res, s); // everyone, signed-in admins included
-    if (!s.admissionsPage.enabled && isAdmissionsPagePath(req.path)) return sendAdmissionsClosed(res, s);
+    if (admissionsState(s) === 'closed' && isAdmissionsPagePath(req.path)) return sendAdmissionsClosed(res, s);
     next();
   };
 }
@@ -518,7 +533,7 @@ function registerMaintenanceCheck(app, settingsStore) {
     if (s.maintenance.enabled) return sendMaintenance(res, s);
     // ?path= tells which public page the visitor asked for (sent by middleware.ts)
     const asked = typeof req.query.path === 'string' ? req.query.path.slice(0, 300) : '';
-    if (!s.admissionsPage.enabled && isAdmissionsPagePath(asked)) return sendAdmissionsClosed(res, s);
+    if (admissionsState(s) === 'closed' && isAdmissionsPagePath(asked)) return sendAdmissionsClosed(res, s);
     res.status(204).end();
   });
 }
@@ -539,5 +554,6 @@ module.exports = {
   isMaintenanceExempt,
   maintenancePage,
   admissionsClosedPage,
+  admissionsState,
   isAdmissionsPagePath,
 };
