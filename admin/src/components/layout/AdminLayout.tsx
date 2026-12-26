@@ -59,7 +59,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/payments', label: 'Payments & Donations', shortLabel: 'Payments', icon: IndianRupee, roles: ['super_admin'] },
   { to: '/payment-gateway', label: 'Payment Gateways', shortLabel: 'Gateways', icon: CreditCard, roles: ['super_admin'] },
   { to: '/web-control', label: 'Visual Page Editor', shortLabel: 'Page Editor', icon: Paintbrush, roles: ['super_admin'] },
-  { to: '/website-messages', label: 'Website Messages', shortLabel: 'Messages', icon: MessageSquare, roles: ['super_admin', 'admission_admin'] },
+  { to: '/website-messages', label: 'Website Messages', shortLabel: 'Messages', icon: MessageSquare, roles: ['admission_admin'] },
   { to: '/media', label: 'Media Manager', shortLabel: 'Media', icon: ImageIcon, roles: ['super_admin'] },
   { to: '/news', label: 'News & Announcements', shortLabel: 'News', icon: Newspaper, roles: ['super_admin', 'admission_admin'], permission: 'content.edit' },
   { to: '/life-at-cms', label: 'Life at CMS', shortLabel: 'Life at CMS', icon: Camera, roles: ['super_admin', 'admission_admin'], permission: 'content.edit' },

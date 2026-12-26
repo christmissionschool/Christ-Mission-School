@@ -125,6 +125,13 @@ function SuperAdminOnly({
   return <>{children}</>;
 }
 
+/** Pages hidden from the Super Admin (e.g. Website Messages, which the admissions desk handles). */
+function NotForSuperAdmin({ children }: { children: React.ReactNode }) {
+  const { isSuperAdmin } = useAuth();
+  if (isSuperAdmin) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
 /** Route guard for Admin accounts that need a specific permission (Super Admin always passes). */
 function RequirePermission({ permission, children }: { permission: PermissionKey; children: React.ReactNode }) {
   const { user, can } = useAuth();
@@ -191,7 +198,14 @@ export function App() {
               <Route path="confirmed-students" element={<ConfirmedStudentsPage />} />
               <Route path="confirmed-students/:studentId" element={<ConfirmedStudentProfilePage />} />
               <Route path="profile" element={<ProfilePage />} />
-              <Route path="website-messages" element={<SiteEnquiriesPage />} />
+              <Route
+                path="website-messages"
+                element={
+                  <NotForSuperAdmin>
+                    <SiteEnquiriesPage />
+                  </NotForSuperAdmin>
+                }
+              />
               <Route
                 path="careers"
                 element={
