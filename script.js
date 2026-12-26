@@ -1395,10 +1395,19 @@
 
         // If admissions are closed or deadline passed, display customizable banner
         if (effectiveStatus === "closed") {
+          // The page stays (navbar, banner, footer); only the form is replaced by this notice
+          if (admNote) admNote.style.display = "none";
           mount.innerHTML =
-            '<div style="background:#fff;border:1px solid #fecdd3;border-top:4px solid #e11d48;border-radius:16px;padding:36px 24px;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.06);margin:20px 0 40px;">' +
-              '<h2 style="font-family:Cormorant Garamond,Georgia,serif;font-size:28px;color:#1E3A5F;margin:0 0 10px;">Admissions Closed (' + esc(session.academicYear) + ')</h2>' +
-              '<p style="color:#475569;max-width:560px;margin:0 auto;line-height:1.65;font-size:15px;">' + esc(session.window.closedBannerMessage) + "</p>" +
+            '<div class="adm-closed" role="status" style="background:#fff;border:1px solid rgba(212,175,55,.45);border-top:4px solid #D4AF37;border-radius:18px;padding:44px 24px 40px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.08);margin:24px 0 48px;">' +
+              '<picture><source srcset="assets/cms-logo.webp" type="image/webp" />' +
+              '<img src="assets/cms-logo.png" alt="Christ Mission School logo" width="104" height="104" style="display:block;margin:0 auto 18px;width:104px;height:104px;object-fit:contain;" /></picture>' +
+              '<p style="margin:0 0 8px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;font-weight:700;color:#B8860B;">Session ' + esc(session.academicYear) + "</p>" +
+              '<h2 style="font-family:Cormorant Garamond,Georgia,serif;font-size:34px;line-height:1.15;color:#1E3A5F;margin:0 0 14px;">Admissions Are Currently Closed</h2>' +
+              '<div style="width:64px;height:2px;margin:0 auto 18px;background:linear-gradient(90deg,transparent,#D4AF37,transparent);"></div>' +
+              (session.window.closedBannerMessage
+                ? '<p style="color:#475569;max-width:580px;margin:0 auto;line-height:1.7;font-size:15px;">' + esc(session.window.closedBannerMessage) + "</p>"
+                : "") +
+              '<p style="margin:22px 0 0;"><a href="admission-status.html" style="display:inline-block;padding:10px 22px;border-radius:999px;border:1px solid #1E3A5F;color:#1E3A5F;font-weight:600;font-size:14px;text-decoration:none;">Track an existing application</a></p>' +
             "</div>";
           return;
         }

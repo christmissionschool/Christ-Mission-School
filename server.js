@@ -374,30 +374,13 @@ function publicUser(u) {
 // 1) Vercel (production domain) asks /api/public/maintenance-check from middleware.ts before serving any page.
 // 2) Requests that reach this server directly go through maintenanceGate.
 // Admin portal, /api, /uploads, /assets and static files are never blocked. Public pages show the notice to everyone.
-/** Admission Form Editor: is the published session closed right now (status "closed" or outside its dates)? */
-function formWindowState() {
-  const cfg = store.getAdmissionFormConfig();
-  const sess =
-    (cfg.publishedSessions && cfg.publishedSessions[cfg.activeSessionId]) ||
-    (Array.isArray(cfg.sessions) && cfg.sessions.find((x) => x.id === cfg.activeSessionId)) ||
-    (Array.isArray(cfg.sessions) && cfg.sessions[0]) ||
-    null;
-  if (!sess || !sess.window) return { closed: false };
-  const w = sess.window;
-  const today = todayIST();
-  const closed =
-    w.status === 'closed' ||
-    ((w.status || 'open') === 'open' && ((w.startDate && today < w.startDate) || (w.closingDate && today > w.closingDate)));
-  return { closed, message: w.closedBannerMessage || '' };
-}
-
-registerMaintenanceCheck(app, settingsStore, { getFormWindow: formWindowState });
+registerMaintenanceCheck(app, settingsStore);
 // Health check that is never affected by maintenance mode (point Render's health check path here)
 app.get('/healthz', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
-app.use(maintenanceGate(settingsStore, { getFormWindow: formWindowState }));
+app.use(maintenanceGate(settingsStore));
 
 function makeAuditEntry(actor, action, details) {
   return {
@@ -2711,8 +2694,9 @@ app.get('/api/public/cms-config', (_req, res) => {
     settings: (() => {
       const cur = settingsStore.get();
       const pub = publicSettings(cur);
-      // Hide Admissions links whenever the page is closed, by Site Settings or by the Admission Form Editor
-      pub.admissionsPage = { enabled: !admissionsClosedReason(cur, formWindowState) };
+      // Hide Admissions links only when Site Settings closes the page. The Admission Form Editor's "Closed"
+      // keeps the page and its links, and shows a closed notice in place of the form (script.js).
+      pub.admissionsPage = { enabled: !admissionsClosedReason(cur) };
       return pub;
     })(),
   });
