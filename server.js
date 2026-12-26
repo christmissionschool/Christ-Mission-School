@@ -7,7 +7,6 @@ const fs = require('fs');
 const multer = require('multer');
 const store = require('./server/store');
 const { createVisualPages } = require('./server/visual-pages');
-const { registerSiteEnquiries } = require('./server/site-enquiries');
 const { createGatewayEngine } = require('./server/payment-gateway');
 const security = require('./server/security');
 const {
@@ -393,7 +392,6 @@ app.get('/healthz', (_req, res) => {
 app.use(maintenanceGate(settingsStore));
 app.use(visualPages.middleware());
 visualPages.register(app, requireSuperAdmin);
-registerSiteEnquiries(app, { store, auditLog, submitLimiter: publicSubmitLimiter, requireStaff: requireAdmissionsAccess });
 
 function makeAuditEntry(actor, action, details) {
   return {

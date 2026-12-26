@@ -4532,20 +4532,5 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-serif); font-weight: 600; le
 /* Careers note: plain text without an icon must wrap as one paragraph */
 .adm-note:not(:has(.adm-note__icon)) { display: block; }
 
-/* Website enquiry form (Styling Studio "Enquiry form" block) */
-.cms-enquiry-form { display: grid; gap: 14px; margin-top: 16px; }
-.cms-enquiry-form__row { display: grid; gap: 6px; }
-.cms-enquiry-form label { font-size: 13px; font-weight: 600; color: var(--navy); }
-.cms-enquiry-form label span { font-weight: 400; color: #64748b; }
-.cms-enquiry-form input, .cms-enquiry-form textarea {
-  width: 100%; padding: 11px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 15px;
-  color: #0f172a; background: #fff; transition: border-color .15s, box-shadow .15s;
-}
-.cms-enquiry-form input:focus, .cms-enquiry-form textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px rgba(11,27,62,.12); }
-.cms-enquiry-form textarea { resize: vertical; min-height: 110px; }
-.cms-enquiry-form button { justify-self: start; }
-.cms-enquiry-form button[disabled] { opacity: .6; cursor: wait; }
-.cms-enquiry-form__hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-.cms-enquiry-form__status { margin: 0; font-size: 14px; min-height: 1em; color: #475569; }
-.cms-enquiry-form__status.is-ok { color: #047857; font-weight: 600; }
-.cms-enquiry-form__status.is-error { color: #b91c1c; font-weight: 600; }
+/* The website enquiry form was removed: hide any "Enquiry form" block still saved in a page */
+[data-cms-form="enquiry"] { display: none !important; }

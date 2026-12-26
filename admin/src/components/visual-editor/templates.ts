@@ -168,23 +168,6 @@ export const BLOCK_TEMPLATES: BlockTemplate[] = [
       $3: { desktop: { 'margin-bottom': '6px' } },
     },
   },
-  {
-    id: 'form',
-    label: 'Enquiry form',
-    description: 'Name, phone, email and message. Messages arrive in Admin.',
-    group: 'basic',
-    kind: 'element',
-    icon: 'form',
-    html: `<div data-cms-id="$1" data-cms-form="enquiry"><h3>Send us a message</h3><p>We usually reply within one working day.</p></div>`,
-    styles: {
-      $1: {
-        desktop: {
-          'background-color': '#FFFFFF', 'border-radius': '20px', shadow: 'md', 'padding-top': '28px', 'padding-right': '28px',
-          'padding-bottom': '28px', 'padding-left': '28px', 'max-width': '640px', 'margin-top': '24px', 'margin-bottom': '24px',
-        },
-      },
-    },
-  },
   /* ------------------------------------------------------------------ ready-made sections */
   {
     id: 'image-text',
