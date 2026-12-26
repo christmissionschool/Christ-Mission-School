@@ -1,10 +1,20 @@
 /**
- * Visual Page Editor — the engine that runs inside the editing <iframe>.
+ * Styling Studio — the engine that runs inside the editing <iframe>.
  *
  * The iframe shows the real public page (same CSS, same markup). Only the "region" between the site header and
  * the footer can be edited; it is delimited by two HTML comments so no wrapper element changes the page layout.
  * Page scripts are removed in the editor, so runtime content (news lists, tickers) never leaks into a saved page.
+ *
+ * Interaction model (Wix/Canva style):
+ *   hover        -> cyan outline on the element under the pointer
+ *   click        -> select that element (floating toolbar: parent, move up/down, duplicate, delete)
+ *   double-click -> edit text in place (Enter finishes, Esc cancels, paste is plain text)
+ *   drag a block from the catalog -> drop before/after an element, or inside a container / column
+ *
+ * Editor-only markers (data-vpe-*, vpe-* classes, .vpe-mock nodes) are stripped when the region is serialized,
+ * and stripped again by the server sanitizer.
  */
+import { newCmsId, type PageStyles } from './styleSchema';
 import { wrapForTopLevel } from './templates';
 
 export const REGION_START = 'vpe:region-start';
@@ -13,61 +23,104 @@ export const TEMPLATE_MIME = 'application/x-vpe-template';
 
 /** Containers that script.js fills from the database (news, gallery). Their content is edited elsewhere. */
 const LOCKED_SELECTOR = '#homeNewsList, #newsList, #newsFilters, #newsArticle, #lifeFilters, #lifeGalleryGrid';
-const TEXT_BLOCKS = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,td,th,dt,dd,a,button,label';
-const TEXT_INLINE = 'span,small,strong,em,b,i';
-const SINGLE_LINE = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A', 'BUTTON', 'LABEL', 'TH', 'DT']);
+const TEXT_BLOCKS = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,td,th,dt,dd,a,button,label,span,small,strong,em,b,i,cite,q,address';
+const INLINE_FMT = new Set(['B', 'STRONG', 'EM', 'I', 'U', 'S', 'SMALL', 'MARK', 'SUP', 'SUB', 'BR', 'ABBR', 'TIME', 'CITE', 'Q']);
+const SINGLE_LINE = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A', 'BUTTON', 'LABEL', 'TH', 'DT', 'SPAN', 'SMALL']);
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'SOURCE', 'BR']);
+const LEAF_TAGS = new Set(['IMG', 'SVG', 'HR', 'IFRAME', 'VIDEO', 'PICTURE', 'INPUT', 'TEXTAREA', 'SELECT']);
+const COMPUTED_PROPS = [
+  'display', 'width', 'height', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'text-align',
+  'background-color', 'border-radius', 'border-width', 'gap', 'opacity',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+];
 
+const CYAN = '#22D3EE';
 const EDITOR_CSS = `
 html { scroll-behavior: auto !important; }
-[data-vpe-sec].vpe-sec-hover { outline: 1px dashed rgba(212,175,55,.9) !important; outline-offset: -1px; }
-[data-vpe-sec].vpe-sec-sel { outline: 2px solid #D4AF37 !important; outline-offset: -2px; }
-.vpe-hover { outline: 2px dashed rgba(37,99,235,.6) !important; outline-offset: 2px; cursor: text !important; }
-img.vpe-hover { cursor: pointer !important; }
-.vpe-sel { outline: 2px solid #2563eb !important; outline-offset: 2px; }
-[contenteditable="true"] { outline: 2px solid #2563eb !important; outline-offset: 2px; cursor: text !important; caret-color: #2563eb; background-color: rgba(37,99,235,.04); }
+.vpe-hover { outline: 1px solid ${CYAN} !important; outline-offset: -1px; }
+.vpe-sel { outline: 2px solid ${CYAN} !important; outline-offset: -2px; }
+.vpe-drop-inside { outline: 2px dashed ${CYAN} !important; outline-offset: -4px; background-color: rgba(34,211,238,.06) !important; }
+[contenteditable="true"] { outline: 2px solid #a78bfa !important; outline-offset: 2px; cursor: text !important; caret-color: #7c3aed; background-color: rgba(167,139,250,.06); }
 .vpe-locked-hover { outline: 2px dashed #94a3b8 !important; cursor: not-allowed !important; }
-[data-vpe-top][hidden], [data-vpe-top] [hidden] { display: block !important; opacity: .5; }
+[data-vpe-path][hidden] { display: block !important; opacity: .5; }
+[data-cms-spacer] { background-image: repeating-linear-gradient(45deg, rgba(34,211,238,.12) 0 6px, transparent 6px 12px) !important; min-height: 8px; }
+[data-cms-box]:empty { min-height: 64px; outline: 1px dashed rgba(34,211,238,.6); }
 a, button { cursor: default; }
+.vpe-mock { pointer-events: none; display: grid; gap: 10px; margin-top: 14px; }
+.vpe-mock div { height: 40px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; font: 13px/40px Inter, system-ui, sans-serif; color: #94a3b8; padding: 0 12px; }
+.vpe-mock div.vpe-mock-area { height: 90px; line-height: 20px; padding-top: 10px; }
+.vpe-mock div.vpe-mock-btn { width: max-content; background: #1E3A5F; color: #fff; border: 0; padding: 0 22px; font-weight: 600; }
 #vpe-toolbar { position: absolute; z-index: 2147483646; display: none; align-items: center; gap: 2px; padding: 3px; border-radius: 10px;
-  background: #0f172a; box-shadow: 0 6px 18px rgba(15,23,42,.35); font: 600 11px/1 Inter, system-ui, sans-serif; }
-#vpe-toolbar .vpe-tb-name { color: #fde68a; padding: 0 8px; max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  background: #0b1220; border: 1px solid rgba(34,211,238,.45); box-shadow: 0 8px 24px rgba(2,6,23,.45); font: 600 11px/1 Inter, system-ui, sans-serif; }
+#vpe-toolbar .vpe-tb-name { color: ${CYAN}; padding: 0 8px; max-width: 200px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #vpe-toolbar button { all: unset; cursor: pointer; color: #e2e8f0; width: 26px; height: 24px; display: inline-flex; align-items: center;
   justify-content: center; border-radius: 7px; font-size: 13px; }
-#vpe-toolbar button:hover { background: rgba(255,255,255,.14); color: #fff; }
+#vpe-toolbar button:hover { background: rgba(34,211,238,.16); color: #fff; }
 #vpe-toolbar button[disabled] { opacity: .3; pointer-events: none; }
 #vpe-toolbar button.vpe-danger:hover { background: #e11d48; }
-#vpe-drop { position: absolute; z-index: 2147483646; height: 4px; border-radius: 4px; background: #2563eb; pointer-events: none; display: none;
-  box-shadow: 0 0 0 3px rgba(37,99,235,.25); }
+#vpe-drop { position: absolute; z-index: 2147483646; height: 4px; border-radius: 4px; background: ${CYAN}; pointer-events: none; display: none;
+  box-shadow: 0 0 0 3px rgba(34,211,238,.25); }
 `;
 
-export type SelectionKind = 'text' | 'image' | 'section';
-export interface FrameSelection {
-  kind: SelectionKind;
+export interface LayerNode {
+  path: string;
+  label: string;
   tag: string;
-  sectionIndex: number;
-  sectionLabel: string;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-  /** text: element is (inside) a link */
+  cmsId: string | null;
+  hiddenAttr: boolean;
+  locked: boolean;
+  isSection: boolean;
+  children: LayerNode[];
+}
+
+export interface FrameSelection {
+  path: string;
+  tag: string;
+  label: string;
+  cmsId: string | null;
+  isSection: boolean;
+  isText: boolean;
+  isImage: boolean;
+  isBox: boolean;
+  locked: boolean;
+  editing: boolean;
+  /** element is a link, or inside one */
   href: string | null;
-  /** image */
+  newTab: boolean;
   src?: string;
   alt?: string;
+  /** the element's id attribute, and whether the studio may change it */
+  elementId: string | null;
+  idEditable: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  breadcrumb: Array<{ path: string; label: string }>;
+  computed: Record<string, string>;
 }
-export interface SectionInfo {
-  index: number;
-  label: string;
-  hidden: boolean;
-  locked: boolean;
+
+export interface ResolvedBlock {
+  html: string;
+  styles: PageStyles;
+  kind: 'section' | 'element';
+  /** wrap in a padded section when placed directly in <body> */
+  wrap: boolean;
 }
+
 export interface FrameCallbacks {
   onChange: () => void;
   onSelect: (sel: FrameSelection | null) => void;
-  onSectionsChange: (sections: SectionInfo[]) => void;
-  onDropTemplate: (templateId: string, refIndex: number | null, position: 'before' | 'after') => void;
+  onLayers: (nodes: LayerNode[]) => void;
+  /** a dropped catalog block (the frame inserts it) */
+  resolveBlock: (templateId: string) => ResolvedBlock | null;
+  /** styles to add before the change is committed (inserted blocks, duplicated elements) */
+  addStyles: (styles: PageStyles) => void;
+  /** copy styles from old ids to new ids (duplicate) */
+  cloneStyles: (pairs: Array<[string, string]>) => void;
   onShortcut: (key: 'undo' | 'redo' | 'save') => void;
   onNotice: (message: string) => void;
 }
+
+type DropTarget = { el: HTMLElement | null; mode: 'before' | 'after' | 'inside' };
 
 /** Build the iframe document: real page, scripts removed, editor styles added, region marked. */
 export function buildSrcDoc(before: string, region: string, after: string): string {
@@ -82,6 +135,7 @@ function escapeText(s: string) {
 
 function cleanClone(el: Element): Element {
   const clone = el.cloneNode(true) as Element;
+  clone.querySelectorAll('.vpe-mock').forEach((m) => m.remove());
   const all = [clone, ...Array.from(clone.querySelectorAll('*'))];
   for (const n of all) {
     n.removeAttribute('contenteditable');
@@ -95,6 +149,14 @@ function cleanClone(el: Element): Element {
   return clone;
 }
 
+const FRIENDLY: Record<string, string> = {
+  SECTION: 'Section', ARTICLE: 'Card', ASIDE: 'Aside', HEADER: 'Header', NAV: 'Navigation', MAIN: 'Main', DIV: 'Container',
+  H1: 'Heading 1', H2: 'Heading 2', H3: 'Heading 3', H4: 'Heading 4', H5: 'Heading 5', H6: 'Heading 6', P: 'Text',
+  A: 'Link', BUTTON: 'Button', IMG: 'Image', PICTURE: 'Image', FIGURE: 'Figure', FIGCAPTION: 'Caption', UL: 'List',
+  OL: 'Numbered list', LI: 'List item', BLOCKQUOTE: 'Quote', HR: 'Divider', SPAN: 'Label', TABLE: 'Table', IFRAME: 'Embed',
+  VIDEO: 'Video', SVG: 'Icon', SMALL: 'Small text', ADDRESS: 'Address', DETAILS: 'Expandable', SUMMARY: 'Summary',
+};
+
 export class EditorFrame {
   private doc: Document;
   private win: Window;
@@ -102,16 +164,16 @@ export class EditorFrame {
   private start!: Comment;
   private end!: Comment;
   private sections: HTMLElement[] = [];
-  private selectedSection: HTMLElement | null = null;
-  private selectedEl: HTMLElement | null = null;
-  private selectedKind: SelectionKind | null = null;
+  private selected: HTMLElement | null = null;
   private editing: HTMLElement | null = null;
   private editStartHtml = '';
   private hoverEl: HTMLElement | null = null;
-  private hoverSec: HTMLElement | null = null;
   private toolbar!: HTMLDivElement;
   private dropLine!: HTMLDivElement;
-  private dropTarget: { index: number | null; position: 'before' | 'after' } | null = null;
+  private dropInside: HTMLElement | null = null;
+  private dropTarget: DropTarget | null = null;
+  private dragKind: 'section' | 'element' = 'element';
+  private pageCss!: HTMLStyleElement;
   private disposers: Array<() => void> = [];
 
   constructor(iframe: HTMLIFrameElement, callbacks: FrameCallbacks) {
@@ -127,7 +189,7 @@ export class EditorFrame {
     this.bind();
   }
 
-  /* ------------------------------------------------------------ region + sections */
+  /* ------------------------------------------------------------ region, sections, layers */
 
   private findMarkers() {
     const walker = this.doc.createTreeWalker(this.doc.body, NodeFilter.SHOW_COMMENT);
@@ -151,15 +213,21 @@ export class EditorFrame {
   }
 
   private inRegion(el: Element | null): boolean {
-    if (!el) return false;
-    const top = el.closest('[data-vpe-top]');
-    return Boolean(top);
+    return Boolean(el && el.closest('[data-vpe-top]'));
+  }
+
+  private pathChildren(el: Element): HTMLElement[] {
+    if (LEAF_TAGS.has(el.tagName.toUpperCase()) || el.matches(LOCKED_SELECTOR)) return [];
+    return (Array.from(el.children) as HTMLElement[]).filter(
+      (c) => !SKIP_TAGS.has(c.tagName) && !INLINE_FMT.has(c.tagName) && !c.classList.contains('vpe-mock')
+    );
   }
 
   private annotate() {
-    this.doc.querySelectorAll('[data-vpe-top],[data-vpe-sec]').forEach((e) => {
+    this.doc.querySelectorAll('[data-vpe-top],[data-vpe-sec],[data-vpe-path]').forEach((e) => {
       e.removeAttribute('data-vpe-top');
       e.removeAttribute('data-vpe-sec');
+      e.removeAttribute('data-vpe-path');
     });
     const sections: HTMLElement[] = [];
     for (const node of this.regionNodes()) {
@@ -173,23 +241,68 @@ export class EditorFrame {
         }
       } else sections.push(el);
     }
-    this.sections = sections.filter((s) => s.tagName !== 'SCRIPT' && s.tagName !== 'STYLE');
-    this.sections.forEach((s) => s.setAttribute('data-vpe-sec', ''));
-    this.cb.onSectionsChange(this.sections.map((s, i) => this.sectionInfo(s, i)));
+    this.sections = sections.filter((s) => !SKIP_TAGS.has(s.tagName));
+    const mark = (el: HTMLElement, path: string) => {
+      el.setAttribute('data-vpe-path', path);
+      this.pathChildren(el).forEach((c, j) => mark(c, `${path}.${j}`));
+    };
+    this.sections.forEach((s, i) => {
+      s.setAttribute('data-vpe-sec', '');
+      mark(s, String(i));
+    });
+    // Enquiry forms: show sample fields in the editor (the real form is added by the site script)
+    this.doc.querySelectorAll('[data-vpe-top] [data-cms-form="enquiry"], [data-vpe-top][data-cms-form="enquiry"]').forEach((f) => {
+      if (f.querySelector(':scope > .vpe-mock')) return;
+      const m = this.doc.createElement('div');
+      m.className = 'vpe-mock';
+      m.innerHTML = '<div>Your name</div><div>Phone number</div><div>Email (optional)</div><div class="vpe-mock-area">Your message</div><div class="vpe-mock-btn">Send message</div>';
+      f.appendChild(m);
+    });
+    this.cb.onLayers(this.sections.map((s) => this.layer(s, true)));
   }
 
-  private sectionInfo(s: HTMLElement, index: number): SectionInfo {
-    return { index, label: this.labelFor(s), hidden: s.hasAttribute('hidden'), locked: Boolean(s.querySelector(LOCKED_SELECTOR) || s.matches(LOCKED_SELECTOR)) };
+  private layer(el: HTMLElement, isSection = false): LayerNode {
+    const locked = el.matches(LOCKED_SELECTOR);
+    const textOnly = el.matches('h1,h2,h3,h4,h5,h6,p,a,button,li,figcaption,blockquote,span,small,label') && !el.querySelector('img,div,section,ul,ol,figure,article');
+    const kids = textOnly || locked ? [] : this.pathChildren(el).slice(0, 80);
+    return {
+      path: el.getAttribute('data-vpe-path') || '',
+      label: this.labelFor(el, isSection),
+      tag: el.tagName.toLowerCase(),
+      cmsId: el.getAttribute('data-cms-id'),
+      hiddenAttr: el.hasAttribute('hidden'),
+      locked: Boolean(el.closest(LOCKED_SELECTOR)),
+      isSection,
+      children: kids.map((k) => this.layer(k)),
+    };
   }
 
-  private labelFor(s: HTMLElement): string {
-    const h = s.querySelector('h1,h2,h3');
-    const text = (h?.textContent || s.querySelector('p,figcaption')?.textContent || '').replace(/\s+/g, ' ').trim();
-    if (text) return text.length > 48 ? `${text.slice(0, 46)}…` : text;
-    if (s.querySelector('img')) return 'Image';
-    if (s.tagName === 'HR') return 'Divider';
-    const cls = (s.getAttribute('class') || '').split(/\s+/).find((c) => c && !c.startsWith('vpe-'));
-    return cls ? cls.replace(/[-_]+/g, ' ') : s.tagName.toLowerCase();
+  labelFor(el: HTMLElement, isSection = el.hasAttribute('data-vpe-sec')): string {
+    const tag = el.tagName.toUpperCase();
+    const clip = (t: string, n = 38) => {
+      const s = t.replace(/\s+/g, ' ').trim();
+      return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+    };
+    if (el.matches(LOCKED_SELECTOR)) return 'Automatic list';
+    if (el.getAttribute('data-cms-form')) return 'Enquiry form';
+    if (el.hasAttribute('data-cms-spacer')) return 'Spacer';
+    if (tag === 'A' && /\bbtn\b/.test(el.className)) return `Button · ${clip(el.textContent || '', 24)}`;
+    if (tag === 'IMG') return `Image${el.getAttribute('alt') ? ` · ${clip(el.getAttribute('alt') || '', 24)}` : ''}`;
+    if (isSection) {
+      const h = el.querySelector('h1,h2,h3');
+      const text = clip(h?.textContent || el.querySelector('p,figcaption')?.textContent || '', 40);
+      if (text) return text;
+      if (el.querySelector('img')) return 'Image section';
+    }
+    const base = FRIENDLY[tag] || tag.toLowerCase();
+    if (/^(H[1-6]|P|A|BUTTON|LI|FIGCAPTION|BLOCKQUOTE|SPAN|SMALL|LABEL)$/.test(tag)) {
+      const t = clip(el.textContent || '', 30);
+      return t ? `${base} · ${t}` : base;
+    }
+    const cls = (el.getAttribute('class') || '').split(/\s+/).find((c) => c && !c.startsWith('vpe-') && c !== 'container');
+    if (cls && (tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE')) return `${base} · ${cls.replace(/__/g, ' ').replace(/[-_]+/g, ' ')}`;
+    if (el.hasAttribute('data-cms-box') && tag === 'DIV') return el.parentElement && this.win.getComputedStyle(el.parentElement).display.includes('grid') ? 'Column' : 'Container';
+    return base;
   }
 
   /** Clean HTML of the editable region (what gets saved). */
@@ -203,41 +316,59 @@ export class EditorFrame {
     return html;
   }
 
-  /** Replace the editable region (undo/redo, restore a version). */
+  /** Replace the editable region (undo/redo, restore a version). Keeps the selection when the element still exists. */
   setRegion(html: string) {
-    this.finishEdit();
-    this.clearSelection();
+    const keepId = this.selected?.getAttribute('data-cms-id') || null;
+    const keepPath = this.selected?.getAttribute('data-vpe-path') || null;
+    this.finishEdit(false);
+    this.clearSelection(false);
     for (const n of this.regionNodes()) n.parentNode?.removeChild(n);
     const tpl = this.doc.createElement('template');
     tpl.innerHTML = html; // template content is inert: nothing runs while parsing
     this.end.parentNode!.insertBefore(this.doc.importNode(tpl.content, true), this.end);
     this.annotate();
+    const again =
+      (keepId && (this.doc.querySelector(`[data-vpe-path][data-cms-id="${keepId}"]`) as HTMLElement | null)) ||
+      (keepPath && (this.doc.querySelector(`[data-vpe-path="${keepPath}"]`) as HTMLElement | null)) ||
+      null;
+    if (again) this.select(again);
+    else this.cb.onSelect(null);
+  }
+
+  /** Live page styles (compiled from the style map). */
+  applyCss(css: string) {
+    this.pageCss.textContent = css;
+    this.positionToolbar();
+    if (this.selected) this.emitSelection();
   }
 
   /* ------------------------------------------------------------ chrome (toolbar, drop line) */
 
   private buildChrome() {
+    this.pageCss = this.doc.createElement('style');
+    this.pageCss.id = 'vpe-page-css';
+    this.doc.head.appendChild(this.pageCss); // after the site stylesheets
     const tb = this.doc.createElement('div');
     tb.id = 'vpe-toolbar';
     tb.innerHTML =
       '<span class="vpe-tb-name"></span>' +
-      '<button type="button" data-act="up" title="Move section up">&#8593;</button>' +
-      '<button type="button" data-act="down" title="Move section down">&#8595;</button>' +
-      '<button type="button" data-act="dup" title="Duplicate section">&#10697;</button>' +
-      '<button type="button" data-act="del" class="vpe-danger" title="Delete section">&#128465;</button>';
+      '<button type="button" data-act="parent" title="Select parent (Esc)">&#8624;</button>' +
+      '<button type="button" data-act="up" title="Move up">&#8593;</button>' +
+      '<button type="button" data-act="down" title="Move down">&#8595;</button>' +
+      '<button type="button" data-act="dup" title="Duplicate">&#10697;</button>' +
+      '<button type="button" data-act="del" class="vpe-danger" title="Delete (Del)">&#128465;</button>';
     tb.addEventListener('mousedown', (e) => e.preventDefault());
     tb.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button');
       if (!btn) return;
       e.preventDefault();
       e.stopPropagation();
-      const i = this.selectedSectionIndex();
-      if (i < 0) return;
       const act = btn.getAttribute('data-act');
-      if (act === 'up') this.moveSection(i, 'up');
-      if (act === 'down') this.moveSection(i, 'down');
-      if (act === 'dup') this.duplicateSection(i);
-      if (act === 'del') this.deleteSection(i);
+      if (act === 'parent') this.selectParent();
+      if (act === 'up') this.moveSelected('up');
+      if (act === 'down') this.moveSelected('down');
+      if (act === 'dup') this.duplicateSelected();
+      if (act === 'del') this.deleteSelected();
     });
     this.doc.body.appendChild(tb); // after the footer: never part of the saved region
     this.toolbar = tb;
@@ -248,8 +379,8 @@ export class EditorFrame {
   }
 
   private positionToolbar() {
-    const s = this.selectedSection;
-    if (!s || !s.isConnected) {
+    const s = this.selected;
+    if (!s || !s.isConnected || this.editing) {
       this.toolbar.style.display = 'none';
       return;
     }
@@ -258,15 +389,22 @@ export class EditorFrame {
     const sy = this.win.scrollY;
     this.toolbar.style.display = 'flex';
     const tbw = this.toolbar.offsetWidth;
+    const tbh = this.toolbar.offsetHeight || 30;
     const viewportW = this.doc.documentElement.clientWidth;
-    const left = Math.max(6, Math.min(r.right + sx - tbw - 6, viewportW + sx - tbw - 6));
-    const top = Math.max(sy + 6, r.top + sy + 6);
+    // Large elements: inside their own top-right corner, so the toolbar never covers neighbouring content.
+    // Small elements: just above (or below, near the top of the page), right-aligned.
+    const inside = r.height >= tbh + 24 && r.width >= tbw + 40;
+    let top: number;
+    if (inside) top = Math.max(r.top, 4) + sy + 4;
+    else top = r.top - tbh - 4 > 0 ? r.top + sy - tbh - 4 : r.bottom + sy + 4;
+    const right = Math.min(r.right, viewportW) + sx - (inside ? 4 : 0);
+    const left = Math.max(sx + 4, right - tbw);
     this.toolbar.style.left = `${left}px`;
-    this.toolbar.style.top = `${Math.min(top, r.bottom + sy - 30)}px`;
-    const i = this.selectedSectionIndex();
+    this.toolbar.style.top = `${top}px`;
     (this.toolbar.querySelector('.vpe-tb-name') as HTMLElement).textContent = this.labelFor(s);
-    (this.toolbar.querySelector('[data-act="up"]') as HTMLButtonElement).disabled = !this.canMove(i, 'up');
-    (this.toolbar.querySelector('[data-act="down"]') as HTMLButtonElement).disabled = !this.canMove(i, 'down');
+    (this.toolbar.querySelector('[data-act="up"]') as HTMLButtonElement).disabled = !this.sibling(s, 'up');
+    (this.toolbar.querySelector('[data-act="down"]') as HTMLButtonElement).disabled = !this.sibling(s, 'down');
+    (this.toolbar.querySelector('[data-act="parent"]') as HTMLButtonElement).disabled = !this.parentOf(s);
   }
 
   /* ------------------------------------------------------------ events */
@@ -278,9 +416,9 @@ export class EditorFrame {
 
   private bind() {
     this.on('mouseover', (e) => this.handleHover(e.target as HTMLElement));
-    this.on('mouseleave', () => this.setHover(null, null));
-    this.on('mousedown', (e) => this.handleMouseDown(e), { capture: true });
+    this.on('mouseleave', () => this.setHover(null));
     this.on('click', (e) => this.handleClick(e), { capture: true });
+    this.on('dblclick', (e) => this.handleDblClick(e), { capture: true });
     this.on('submit', (e) => e.preventDefault(), { capture: true });
     this.on('focusout', (e) => {
       if (this.editing && e.target === this.editing) this.finishEdit();
@@ -315,56 +453,40 @@ export class EditorFrame {
     return Boolean(el.closest(LOCKED_SELECTOR));
   }
 
+  /** The selectable element for a pointer target. */
+  private pick(t: Element | null): HTMLElement | null {
+    if (!t || !this.inRegion(t)) return null;
+    const lockedRoot = t.closest(LOCKED_SELECTOR) as HTMLElement | null;
+    if (lockedRoot) return lockedRoot.hasAttribute('data-vpe-path') ? lockedRoot : (lockedRoot.closest('[data-vpe-path]') as HTMLElement | null);
+    const mock = t.closest('.vpe-mock');
+    if (mock) return mock.parentElement as HTMLElement;
+    const svg = t.closest('svg');
+    const start = svg ? svg : t;
+    return start.closest('[data-vpe-path]') as HTMLElement | null;
+  }
+
   private textTarget(t: HTMLElement): HTMLElement | null {
-    if (!this.inRegion(t) || this.locked(t)) return null;
+    if (!this.inRegion(t) || this.locked(t) || t.closest('.vpe-mock')) return null;
     const block = t.closest(TEXT_BLOCKS) as HTMLElement | null;
-    if (block && this.inRegion(block)) {
-      // A link/button that wraps block content (e.g. a whole card) is not a text field: edit the inner text instead
-      if ((block.tagName === 'A' || block.tagName === 'BUTTON') && block.querySelector('h1,h2,h3,h4,h5,h6,p,div,img')) return null;
-      return block;
-    }
-    const inline = t.closest(TEXT_INLINE) as HTMLElement | null;
-    if (inline && this.inRegion(inline) && (inline.textContent || '').trim()) return inline;
-    return null;
+    if (!block || !this.inRegion(block)) return null;
+    // A link/button that wraps block content (e.g. a whole card) is not a text field
+    if (block.querySelector('h1,h2,h3,h4,h5,h6,p,div,img,ul,ol,section,article,figure')) return null;
+    // Edit the whole text block, not one bold word inside it
+    let el = block;
+    while (INLINE_FMT.has(el.tagName) && el.parentElement && this.inRegion(el.parentElement) && el.parentElement.matches(TEXT_BLOCKS)) el = el.parentElement;
+    return (el.textContent || '').trim() || el.tagName !== 'SPAN' ? el : null;
   }
 
-  private sectionOf(el: Element | null): HTMLElement | null {
-    let n: Element | null = el;
-    while (n) {
-      if (n.hasAttribute && n.hasAttribute('data-vpe-sec')) return n as HTMLElement;
-      n = n.parentElement;
-    }
-    return null;
-  }
-
-  private setHover(el: HTMLElement | null, sec: HTMLElement | null, lockedHover = false) {
+  private setHover(el: HTMLElement | null, lockedHover = false) {
     if (this.hoverEl && this.hoverEl !== el) this.hoverEl.classList.remove('vpe-hover', 'vpe-locked-hover');
-    if (this.hoverSec && this.hoverSec !== sec) this.hoverSec.classList.remove('vpe-sec-hover');
     this.hoverEl = el;
-    this.hoverSec = sec;
-    if (el && el !== this.editing) el.classList.add(lockedHover ? 'vpe-locked-hover' : 'vpe-hover');
-    if (sec && sec !== this.selectedSection) sec.classList.add('vpe-sec-hover');
+    if (el && el !== this.editing && el !== this.selected) el.classList.add(lockedHover ? 'vpe-locked-hover' : 'vpe-hover');
   }
 
   private handleHover(t: HTMLElement) {
-    if (!this.inRegion(t)) return this.setHover(null, null);
-    const sec = this.sectionOf(t);
-    if (this.locked(t)) return this.setHover(t.closest(LOCKED_SELECTOR) as HTMLElement, sec, true);
-    if (t.tagName === 'IMG') return this.setHover(t, sec);
-    this.setHover(this.textTarget(t), sec);
-  }
-
-  private handleMouseDown(e: MouseEvent) {
-    const t = e.target as HTMLElement;
     if (this.toolbar.contains(t)) return;
-    if (!this.inRegion(t)) return;
-    const target = t.tagName === 'IMG' ? null : this.textTarget(t);
-    if (target && target !== this.editing) {
-      // Turn on editing before the click lands, so the caret goes exactly where the user clicked
-      this.finishEdit();
-      this.select(target, 'text');
-      this.startEdit(target);
-    }
+    const el = this.pick(t);
+    this.setHover(el, Boolean(el && this.locked(t) && !el.matches(LOCKED_SELECTOR)));
   }
 
   private handleClick(e: MouseEvent) {
@@ -372,26 +494,33 @@ export class EditorFrame {
     if (this.toolbar.contains(t)) return;
     // Never navigate or submit inside the editor
     if (t.closest('a,button,input,label,summary')) e.preventDefault();
+    if (this.editing && this.editing.contains(t)) return; // placing the caret
     if (!this.inRegion(t)) {
       this.finishEdit();
       if (t.closest('header,footer')) this.cb.onNotice('The header and footer are shared by every page, so they are not edited here.');
       return;
     }
-    if (this.locked(t)) {
-      this.finishEdit();
-      this.select(this.sectionOf(t), 'section');
-      this.cb.onNotice('This list fills in automatically. Edit it in News & Announcements or Life at CMS.');
-      return;
-    }
-    if (t.tagName === 'IMG') {
-      e.preventDefault();
-      this.finishEdit();
-      this.select(t, 'image');
-      return;
-    }
-    if (this.textTarget(t)) return; // handled on mousedown
     this.finishEdit();
-    this.select(this.sectionOf(t), 'section');
+    const el = this.pick(t);
+    if (el && this.locked(t) && el.matches(LOCKED_SELECTOR) && t !== el) {
+      this.cb.onNotice('This list fills in automatically. Edit its items in News & Announcements or Life at CMS. You can still style the box.');
+    }
+    if (el) this.select(el);
+  }
+
+  private handleDblClick(e: MouseEvent) {
+    const t = e.target as HTMLElement;
+    if (this.toolbar.contains(t) || !this.inRegion(t)) return;
+    const target = this.textTarget(t);
+    if (!target) {
+      if (t.tagName === 'IMG') this.cb.onNotice('Use Replace or Crop in the Inspector to change this photo.');
+      return;
+    }
+    e.preventDefault();
+    if (target === this.editing) return;
+    this.finishEdit();
+    this.select(target);
+    this.startEdit(target, e.clientX, e.clientY);
   }
 
   private handleKey(e: KeyboardEvent) {
@@ -408,9 +537,10 @@ export class EditorFrame {
         this.finishEdit();
         return;
       }
-      if (e.key === 'Enter' && (SINGLE_LINE.has(this.editing.tagName) || !e.shiftKey)) {
-        if (SINGLE_LINE.has(this.editing.tagName) || this.editing.tagName === 'LI' || this.editing.tagName === 'P') {
-          if (e.shiftKey && !SINGLE_LINE.has(this.editing.tagName)) return; // Shift+Enter = line break in paragraphs
+      if (e.key === 'Enter') {
+        const single = SINGLE_LINE.has(this.editing.tagName);
+        if (single || this.editing.tagName === 'LI' || this.editing.tagName === 'P') {
+          if (e.shiftKey && !single) return; // Shift+Enter = line break in paragraphs
           e.preventDefault();
           this.finishEdit();
         }
@@ -423,113 +553,203 @@ export class EditorFrame {
     } else if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       this.cb.onShortcut('redo');
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectedKind === 'section') {
+    } else if (mod && e.key.toLowerCase() === 'd' && this.selected) {
       e.preventDefault();
-      const i = this.selectedSectionIndex();
-      if (i >= 0) this.deleteSection(i);
+      this.duplicateSelected();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) {
+      e.preventDefault();
+      this.deleteSelected();
+    } else if (e.key === 'Escape' && this.selected) {
+      e.preventDefault();
+      if (!this.selectParent()) this.clearSelection();
+    } else if (e.key === 'Enter' && this.selected) {
+      const t = this.textTarget(this.selected);
+      if (t) {
+        e.preventDefault();
+        this.startEdit(t);
+      }
     }
   }
 
   /* ------------------------------------------------------------ selection + text editing */
 
-  private clearSelection() {
-    this.selectedEl?.classList.remove('vpe-sel');
-    this.selectedSection?.classList.remove('vpe-sec-sel');
-    this.selectedEl = null;
-    this.selectedSection = null;
-    this.selectedKind = null;
+  private clearSelection(emit = true) {
+    this.selected?.classList.remove('vpe-sel');
+    this.selected = null;
     this.positionToolbar();
-    this.cb.onSelect(null);
+    if (emit) this.cb.onSelect(null);
   }
 
-  private select(el: HTMLElement | null, kind: SelectionKind) {
+  private select(el: HTMLElement | null) {
     if (!el) return this.clearSelection();
-    this.selectedEl?.classList.remove('vpe-sel');
-    this.selectedSection?.classList.remove('vpe-sec-sel');
-    const sec = kind === 'section' ? el : this.sectionOf(el);
-    this.selectedKind = kind;
-    this.selectedEl = kind === 'section' ? null : el;
-    this.selectedSection = sec;
-    if (kind === 'image') el.classList.add('vpe-sel');
-    sec?.classList.remove('vpe-sec-hover');
-    sec?.classList.add('vpe-sec-sel');
+    this.selected?.classList.remove('vpe-sel');
+    el.classList.remove('vpe-hover');
+    el.classList.add('vpe-sel');
+    this.selected = el;
     this.positionToolbar();
     this.emitSelection();
   }
 
-  private emitSelection() {
-    const kind = this.selectedKind;
-    if (!kind) return this.cb.onSelect(null);
-    const i = this.selectedSectionIndex();
-    const el = this.selectedEl;
-    const link = el ? (el.closest('a') as HTMLAnchorElement | null) : null;
+  emitSelection() {
+    const el = this.selected;
+    if (!el || !el.isConnected) return this.cb.onSelect(null);
+    const link = el.closest('a') as HTMLAnchorElement | null;
+    const cs = this.win.getComputedStyle(el);
+    const computed: Record<string, string> = {};
+    for (const p of COMPUTED_PROPS) computed[p] = cs.getPropertyValue(p);
+    const crumbs: Array<{ path: string; label: string }> = [];
+    let n: HTMLElement | null = el;
+    while (n) {
+      if (n.hasAttribute('data-vpe-path')) crumbs.unshift({ path: n.getAttribute('data-vpe-path') || '', label: this.labelFor(n).split(' · ')[0] });
+      if (n.hasAttribute('data-vpe-sec')) break;
+      n = n.parentElement;
+    }
     this.cb.onSelect({
-      kind,
-      tag: (el || this.selectedSection)?.tagName.toLowerCase() || '',
-      sectionIndex: i,
-      sectionLabel: this.selectedSection ? this.labelFor(this.selectedSection) : '',
-      canMoveUp: this.canMove(i, 'up'),
-      canMoveDown: this.canMove(i, 'down'),
+      path: el.getAttribute('data-vpe-path') || '',
+      tag: el.tagName.toLowerCase(),
+      label: this.labelFor(el),
+      cmsId: el.getAttribute('data-cms-id'),
+      isSection: el.hasAttribute('data-vpe-sec'),
+      isText: Boolean(this.textTarget(el)),
+      isImage: el.tagName === 'IMG',
+      isBox: el.hasAttribute('data-cms-box'),
+      locked: this.locked(el),
+      editing: this.editing === el,
       href: link && this.inRegion(link) ? link.getAttribute('href') : null,
-      src: el && kind === 'image' ? el.getAttribute('src') || '' : undefined,
-      alt: el && kind === 'image' ? el.getAttribute('alt') || '' : undefined,
+      newTab: Boolean(link && link.getAttribute('target') === '_blank'),
+      src: el.tagName === 'IMG' ? el.getAttribute('src') || '' : undefined,
+      alt: el.tagName === 'IMG' ? el.getAttribute('alt') || '' : undefined,
+      elementId: el.getAttribute('id'),
+      idEditable: !el.id || el.hasAttribute('data-cms-anchor'),
+      canMoveUp: Boolean(this.sibling(el, 'up')),
+      canMoveDown: Boolean(this.sibling(el, 'down')),
+      breadcrumb: crumbs,
+      computed,
     });
   }
 
-  private startEdit(el: HTMLElement) {
+  private startEdit(el: HTMLElement, x?: number, y?: number) {
     this.editing = el;
     this.editStartHtml = el.innerHTML;
     el.classList.remove('vpe-hover');
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'true');
     el.focus({ preventScroll: true });
+    // caret where the user double-clicked (the browser has already selected the word there)
+    if (x === undefined || y === undefined) {
+      const range = this.doc.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = this.win.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+    this.positionToolbar();
+    this.emitSelection();
   }
 
   /** End inline editing; reports a change when the text was modified. */
-  finishEdit() {
+  finishEdit(report = true) {
     const el = this.editing;
     if (!el) return;
     this.editing = null;
     el.removeAttribute('contenteditable');
     el.removeAttribute('spellcheck');
-    if (el.innerHTML !== this.editStartHtml) {
-      if (this.selectedSection && this.selectedSection.isConnected) this.positionToolbar();
-      this.changed(false);
-    }
+    if (report && el.innerHTML !== this.editStartHtml) this.changed();
+    else this.positionToolbar();
+    if (report && this.selected === el) this.emitSelection();
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  private changed(_reannotate = true) {
-    this.annotate(); // section labels follow edited headings
+  isEditing() {
+    return Boolean(this.editing);
+  }
+
+  private changed() {
+    const sel = this.selected;
+    this.annotate(); // layer labels follow edited headings, paths follow moves
+    if (sel && sel.isConnected) {
+      sel.classList.add('vpe-sel');
+      this.emitSelection();
+    }
     this.positionToolbar();
     this.cb.onChange();
   }
 
-  private selectedSectionIndex() {
-    return this.selectedSection ? this.sections.indexOf(this.selectedSection) : -1;
+  /* ------------------------------------------------------------ tree navigation */
+
+  private sibling(el: HTMLElement, dir: 'up' | 'down'): HTMLElement | null {
+    let n = (dir === 'up' ? el.previousElementSibling : el.nextElementSibling) as HTMLElement | null;
+    while (n && !n.hasAttribute('data-vpe-path')) {
+      if (!this.inRegion(n) || n.tagName === 'HEADER' || n.tagName === 'FOOTER') return null;
+      n = (dir === 'up' ? n.previousElementSibling : n.nextElementSibling) as HTMLElement | null;
+    }
+    return n && n.hasAttribute('data-vpe-path') ? n : null;
   }
 
-  /* ------------------------------------------------------------ section operations */
-
-  canMove(i: number, dir: 'up' | 'down') {
-    const s = this.sections[i];
-    const n = this.sections[dir === 'up' ? i - 1 : i + 1];
-    return Boolean(s && n && n.parentElement === s.parentElement);
+  private parentOf(el: HTMLElement): HTMLElement | null {
+    if (el.hasAttribute('data-vpe-sec')) return null;
+    return el.parentElement?.closest('[data-vpe-path]') as HTMLElement | null;
   }
 
-  moveSection(i: number, dir: 'up' | 'down') {
-    if (!this.canMove(i, dir)) return;
-    const s = this.sections[i];
-    const n = this.sections[dir === 'up' ? i - 1 : i + 1];
+  selectParent(): boolean {
+    const p = this.selected ? this.parentOf(this.selected) : null;
+    if (!p) return false;
     this.finishEdit();
-    if (dir === 'up') n.parentElement!.insertBefore(s, n);
-    else n.parentElement!.insertBefore(s, n.nextSibling);
-    this.changed();
-    this.select(s, 'section');
-    s.scrollIntoView({ block: 'nearest' });
+    this.select(p);
+    return true;
   }
 
-  /** Drag-and-drop reorder from the Sections panel. Only within the same area of the page. */
+  selectPath(path: string, scroll = true) {
+    const el = this.doc.querySelector(`[data-vpe-path="${CSS.escape(path)}"]`) as HTMLElement | null;
+    if (!el) return;
+    this.finishEdit();
+    this.select(el);
+    if (scroll) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  hoverPath(path: string | null) {
+    const el = path ? (this.doc.querySelector(`[data-vpe-path="${CSS.escape(path)}"]`) as HTMLElement | null) : null;
+    this.setHover(el);
+  }
+
+  /** Give the selected element a stable style id (adds data-cms-id; the caller commits the change). */
+  ensureSelectedId(): string | null {
+    const el = this.selected;
+    if (!el) return null;
+    let id = el.getAttribute('data-cms-id');
+    if (!id) {
+      id = newCmsId();
+      el.setAttribute('data-cms-id', id);
+    }
+    return id;
+  }
+
+  ensureIdForPath(path: string): string | null {
+    const el = this.doc.querySelector(`[data-vpe-path="${CSS.escape(path)}"]`) as HTMLElement | null;
+    if (!el) return null;
+    let id = el.getAttribute('data-cms-id');
+    if (!id) {
+      id = newCmsId();
+      el.setAttribute('data-cms-id', id);
+    }
+    return id;
+  }
+
+  /* ------------------------------------------------------------ element operations */
+
+  moveSelected(dir: 'up' | 'down') {
+    const el = this.selected;
+    if (!el) return;
+    const n = this.sibling(el, dir);
+    if (!n) return;
+    this.finishEdit(false);
+    if (dir === 'up') n.parentElement!.insertBefore(el, n);
+    else n.parentElement!.insertBefore(el, n.nextSibling);
+    this.changed();
+    el.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Drag-and-drop reorder of sections in the Layers panel (same area of the page only). */
   moveSectionTo(from: number, to: number): boolean {
     const s = this.sections[from];
     const target = this.sections[to];
@@ -538,168 +758,272 @@ export class EditorFrame {
       this.cb.onNotice('That section is in a different part of the page. Use the arrows to move it within its own area.');
       return false;
     }
-    this.finishEdit();
+    this.finishEdit(false);
     if (from < to) target.parentElement!.insertBefore(s, target.nextSibling);
     else target.parentElement!.insertBefore(s, target);
+    this.select(s);
     this.changed();
-    this.select(s, 'section');
     return true;
   }
 
-  duplicateSection(i: number) {
-    const s = this.sections[i];
-    if (!s) return;
-    this.finishEdit();
-    const copy = cleanClone(s) as HTMLElement;
-    // ids must stay unique (page scripts look elements up by id)
-    [copy, ...Array.from(copy.querySelectorAll('[id]'))].forEach((n) => n.removeAttribute('id'));
-    s.parentElement!.insertBefore(copy, s.nextSibling);
+  duplicateSelected() {
+    const el = this.selected;
+    if (!el) return;
+    this.finishEdit(false);
+    const copy = cleanClone(el) as HTMLElement;
+    // ids must stay unique (page scripts look elements up by id); style ids get fresh copies
+    [copy, ...Array.from(copy.querySelectorAll('[id]'))].forEach((n) => {
+      n.removeAttribute('id');
+      n.removeAttribute('data-cms-anchor');
+    });
+    const pairs: Array<[string, string]> = [];
+    [copy, ...Array.from(copy.querySelectorAll('[data-cms-id]'))].forEach((n) => {
+      const old = n.getAttribute('data-cms-id');
+      if (!old) return;
+      const fresh = newCmsId();
+      n.setAttribute('data-cms-id', fresh);
+      pairs.push([old, fresh]);
+    });
+    if (pairs.length) this.cb.cloneStyles(pairs);
+    el.parentElement!.insertBefore(copy, el.nextSibling);
+    this.selected?.classList.remove('vpe-sel');
+    this.selected = copy;
     this.changed();
-    this.select(copy, 'section');
   }
 
-  deleteSection(i: number) {
-    const s = this.sections[i];
-    if (!s) return;
-    if (this.sections.length <= 1) {
+  deleteSelected() {
+    const el = this.selected;
+    if (!el) return;
+    if (el.hasAttribute('data-vpe-sec') && this.sections.length <= 1) {
       this.cb.onNotice('A page needs at least one section.');
       return;
     }
-    this.finishEdit();
-    s.remove();
-    this.clearSelection();
+    this.finishEdit(false);
+    const next = this.sibling(el, 'down') || this.sibling(el, 'up') || this.parentOf(el);
+    el.remove();
+    this.selected = null;
     this.changed();
+    if (next && next.isConnected) this.select(next);
+    else this.clearSelection();
   }
 
-  selectSection(i: number) {
-    const s = this.sections[i];
-    if (!s) return;
-    this.finishEdit();
-    this.select(s, 'section');
-    s.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  /* ------------------------------------------------------------ inserting blocks */
+
+  private innerBox(el: HTMLElement): HTMLElement | null {
+    if (el.hasAttribute('data-cms-box')) return el;
+    return (el.querySelector('[data-cms-box]') || el.querySelector(':scope > .container, :scope > div > .container')) as HTMLElement | null;
   }
 
-  /** Insert a catalog template before/after a section (or at the end of the page content). */
-  insertTemplate(innerHtml: string, refIndex: number | null, position: 'before' | 'after' = 'after') {
-    this.finishEdit();
-    let ref = refIndex !== null ? this.sections[refIndex] : null;
-    if (!ref) {
-      ref = this.sections[this.sections.length - 1] || null;
-      position = 'after';
+  private placeNode(html: string, wrap: boolean, target: DropTarget): HTMLElement | null {
+    let { el } = target;
+    let { mode } = target;
+    if (!el) {
+      el = this.sections[this.sections.length - 1] || null;
+      mode = 'after';
     }
-    const parent = ref ? ref.parentElement! : (this.end.parentNode as HTMLElement);
-    const topLevel = parent === this.doc.body;
+    const parent = mode === 'inside' && el ? el : el ? el.parentElement! : (this.end.parentNode as HTMLElement);
+    const atTop = parent === this.doc.body;
     const tpl = this.doc.createElement('template');
-    tpl.innerHTML = topLevel ? wrapForTopLevel(innerHtml) : innerHtml;
+    tpl.innerHTML = atTop && wrap ? wrapForTopLevel(html) : html;
     const node = tpl.content.firstElementChild as HTMLElement | null;
-    if (!node) return;
-    const el = this.doc.importNode(node, true);
-    if (!ref) parent.insertBefore(el, this.end);
-    else parent.insertBefore(el, position === 'before' ? ref : ref.nextSibling);
-    this.changed();
-    this.select(el, 'section');
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (!node) return null;
+    const imported = this.doc.importNode(node, true) as HTMLElement;
+    if (!el) parent.insertBefore(imported, this.end);
+    else if (mode === 'inside') el.appendChild(imported);
+    else parent.insertBefore(imported, mode === 'before' ? el : el.nextSibling);
+    return imported;
   }
 
-  /* ------------------------------------------------------------ element operations (inspector) */
+  /** Where a catalog block goes when clicked (not dragged): next to / inside the selection. */
+  private targetForClick(kind: 'section' | 'element'): DropTarget {
+    const sel = this.selected;
+    if (!sel) return { el: null, mode: 'after' };
+    if (kind === 'section') return { el: (sel.closest('[data-vpe-sec]') as HTMLElement) || null, mode: 'after' };
+    if (sel.hasAttribute('data-cms-box')) return { el: sel, mode: 'inside' };
+    if (sel.hasAttribute('data-vpe-sec')) {
+      const box = this.innerBox(sel);
+      return box && !this.locked(box) ? { el: box, mode: 'inside' } : { el: sel, mode: 'after' };
+    }
+    if (this.locked(sel)) return { el: (sel.closest('[data-vpe-sec]') as HTMLElement) || null, mode: 'after' };
+    return { el: sel, mode: 'after' };
+  }
+
+  insertBlock(block: ResolvedBlock, target?: DropTarget) {
+    this.finishEdit(false);
+    const t = target || this.targetForClick(block.kind);
+    const node = this.placeNode(block.html, block.wrap || block.kind === 'element', t);
+    if (!node) return;
+    if (Object.keys(block.styles).length) this.cb.addStyles(block.styles);
+    this.selected?.classList.remove('vpe-sel');
+    this.selected = node;
+    this.changed();
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  /* ------------------------------------------------------------ inspector operations */
 
   replaceSelectedImage(url: string) {
-    const img = this.selectedKind === 'image' ? (this.selectedEl as HTMLImageElement | null) : null;
+    const img = this.selected?.tagName === 'IMG' ? (this.selected as HTMLImageElement) : null;
     if (!img) return;
     img.setAttribute('src', url);
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
     // <picture> sources would keep showing the old image
     if (img.parentElement?.tagName === 'PICTURE') img.parentElement.querySelectorAll('source').forEach((s) => s.remove());
-    this.changed(false);
-    this.emitSelection();
+    this.changed();
   }
 
   setSelectedAlt(alt: string) {
-    const img = this.selectedKind === 'image' ? this.selectedEl : null;
+    const img = this.selected?.tagName === 'IMG' ? this.selected : null;
     if (!img || img.getAttribute('alt') === alt) return;
     img.setAttribute('alt', alt);
-    this.changed(false);
-    this.emitSelection();
+    this.changed();
   }
 
-  setSelectedLink(href: string) {
-    const el = this.selectedEl;
-    const link = el ? (el.closest('a') as HTMLAnchorElement | null) : null;
+  setSelectedLink(href: string, newTab: boolean) {
+    const link = this.selected ? (this.selected.closest('a') as HTMLAnchorElement | null) : null;
     if (!link || !this.inRegion(link)) return;
     const clean = href.trim();
     if (/^\s*(javascript|data|vbscript):/i.test(clean)) {
       this.cb.onNotice('That link type is not allowed.');
       return;
     }
-    if (link.getAttribute('href') === clean) return;
+    const same = link.getAttribute('href') === clean && (link.getAttribute('target') === '_blank') === newTab;
+    if (same) return;
     link.setAttribute('href', clean);
-    this.changed(false);
-    this.emitSelection();
+    if (newTab) {
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      link.removeAttribute('target');
+      link.removeAttribute('rel');
+    }
+    this.changed();
   }
 
-  /** Bold / italic / remove formatting on the text being edited. */
+  /** Anchor name so buttons can scroll to this element (#name). Existing site ids are never changed. */
+  setSelectedAnchor(raw: string): string | null {
+    const el = this.selected;
+    if (!el) return 'Nothing is selected.';
+    if (el.id && !el.hasAttribute('data-cms-anchor')) return 'This element already has a name used by the site.';
+    const id = raw.trim().toLowerCase().replace(/\s+/g, '-');
+    if (!id) {
+      el.removeAttribute('id');
+      el.removeAttribute('data-cms-anchor');
+      this.changed();
+      return null;
+    }
+    if (!/^[a-z][a-z0-9-]{0,40}$/.test(id)) return 'Use letters, numbers and dashes, starting with a letter.';
+    const clash = this.doc.getElementById(id);
+    if (clash && clash !== el) return 'Another part of the page already uses that name.';
+    el.id = id;
+    el.setAttribute('data-cms-anchor', '');
+    this.changed();
+    return null;
+  }
+
+  /** Elements on this page that links can scroll to. */
+  anchors(): Array<{ id: string; label: string }> {
+    return (Array.from(this.doc.querySelectorAll('[data-vpe-top][id], [data-vpe-top] [id]')) as HTMLElement[])
+      .filter((e) => e.id && !e.matches(LOCKED_SELECTOR) && e.closest('[data-vpe-path]'))
+      .map((e) => ({ id: e.id, label: this.labelFor(e) }))
+      .concat([{ id: 'contact', label: 'Footer contact details' }]);
+  }
+
   format(cmd: 'bold' | 'italic' | 'removeFormat') {
     if (!this.editing) return;
     this.doc.execCommand(cmd, false);
   }
 
-  removeSelectedElement() {
-    const el = this.selectedEl;
-    if (!el) return;
-    this.finishEdit();
-    const parentSec = this.sectionOf(el);
-    el.remove();
-    this.changed();
-    if (parentSec && parentSec.isConnected) this.select(parentSec, 'section');
-    else this.clearSelection();
+  /* ------------------------------------------------------------ drag a catalog block onto the canvas */
+
+  setDragKind(kind: 'section' | 'element') {
+    this.dragKind = kind;
   }
 
-  /* ------------------------------------------------------------ drag a template onto the canvas */
-
-  private nearestDrop(clientY: number): { index: number | null; position: 'before' | 'after'; y: number; left: number; width: number } {
-    const visible = this.sections.map((s, i) => ({ s, i, r: s.getBoundingClientRect() })).filter((x) => x.r.height > 0);
-    if (!visible.length) return { index: null, position: 'after', y: 0, left: 0, width: this.doc.documentElement.clientWidth };
+  private sectionDrop(clientY: number): DropTarget & { rect: DOMRect | null } {
+    const visible = this.sections.map((s) => ({ s, r: s.getBoundingClientRect() })).filter((x) => x.r.height > 0);
+    if (!visible.length) return { el: null, mode: 'after', rect: null };
     let best = visible[0];
     let bestDist = Infinity;
     for (const v of visible) {
-      const mid = v.r.top + v.r.height / 2;
-      const d = Math.abs(clientY - mid);
+      const d = Math.abs(clientY - (v.r.top + v.r.height / 2));
       if (d < bestDist) {
         best = v;
         bestDist = d;
       }
     }
-    const before = clientY < best.r.top + best.r.height / 2;
-    return {
-      index: best.i,
-      position: before ? 'before' : 'after',
-      y: (before ? best.r.top : best.r.bottom) + this.win.scrollY,
-      left: best.r.left + this.win.scrollX,
-      width: best.r.width,
-    };
+    return { el: best.s, mode: clientY < best.r.top + best.r.height / 2 ? 'before' : 'after', rect: best.r };
+  }
+
+  private elementDrop(t: Element | null, clientY: number): DropTarget {
+    let el = this.pick(t);
+    if (!el) return this.sectionDrop(clientY);
+    if (this.locked(el)) el = (el.closest('[data-vpe-sec]') as HTMLElement) || el;
+    // Inline elements (links inside text) -> their block
+    while (el.parentElement && el.parentElement.hasAttribute('data-vpe-path') && /^inline/.test(this.win.getComputedStyle(el).display) && el.tagName !== 'IMG') {
+      el = el.parentElement;
+    }
+    const box = el.hasAttribute('data-cms-box') ? el : el.hasAttribute('data-vpe-sec') ? this.innerBox(el) : null;
+    if (box && !this.locked(box)) {
+      const last = Array.from(box.children).filter((c) => !c.classList.contains('vpe-mock')).pop() as HTMLElement | undefined;
+      if (!last || clientY > last.getBoundingClientRect().bottom - 4) return { el: box, mode: 'inside' };
+      if (el.hasAttribute('data-vpe-sec')) return { el: box, mode: 'inside' };
+    }
+    if (el.hasAttribute('data-vpe-sec') && !box) {
+      const r = el.getBoundingClientRect();
+      return { el, mode: clientY < r.top + r.height / 2 ? 'before' : 'after' };
+    }
+    const r = el.getBoundingClientRect();
+    return { el, mode: clientY < r.top + r.height / 2 ? 'before' : 'after' };
+  }
+
+  private showDrop(t: DropTarget) {
+    this.dropInside?.classList.remove('vpe-drop-inside');
+    this.dropInside = null;
+    if (!t.el) {
+      this.hideDrop();
+      return;
+    }
+    const r = t.el.getBoundingClientRect();
+    const sx = this.win.scrollX;
+    const sy = this.win.scrollY;
+    if (t.mode === 'inside') {
+      t.el.classList.add('vpe-drop-inside');
+      this.dropInside = t.el;
+      const last = Array.from(t.el.children).filter((c) => !c.classList.contains('vpe-mock')).pop() as HTMLElement | undefined;
+      const y = last ? last.getBoundingClientRect().bottom + 2 : r.top + 8;
+      Object.assign(this.dropLine.style, { display: 'block', top: `${y + sy - 2}px`, left: `${r.left + sx + 8}px`, width: `${Math.max(20, r.width - 16)}px` });
+      return;
+    }
+    const y = t.mode === 'before' ? r.top : r.bottom;
+    Object.assign(this.dropLine.style, { display: 'block', top: `${y + sy - 2}px`, left: `${r.left + sx}px`, width: `${r.width}px` });
   }
 
   private handleDragOver(e: DragEvent) {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types).includes(TEMPLATE_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-    const d = this.nearestDrop(e.clientY);
-    this.dropTarget = { index: d.index, position: d.position };
-    Object.assign(this.dropLine.style, { display: 'block', top: `${d.y - 2}px`, left: `${d.left}px`, width: `${d.width}px` });
+    const t = this.dragKind === 'section' ? this.sectionDrop(e.clientY) : this.elementDrop(e.target as Element, e.clientY);
+    this.dropTarget = { el: t.el, mode: t.mode };
+    this.showDrop(this.dropTarget);
   }
 
   private hideDrop() {
     this.dropLine.style.display = 'none';
+    this.dropInside?.classList.remove('vpe-drop-inside');
+    this.dropInside = null;
   }
 
   private handleDrop(e: DragEvent) {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types).includes(TEMPLATE_MIME)) return;
     e.preventDefault();
-    this.hideDrop();
     const id = e.dataTransfer.getData(TEMPLATE_MIME);
-    const target = this.dropTarget || this.nearestDrop(e.clientY);
-    if (id) this.cb.onDropTemplate(id, target.index, target.position);
+    const block = id ? this.cb.resolveBlock(id) : null;
+    const target =
+      this.dropTarget || (block?.kind === 'section' ? this.sectionDrop(e.clientY) : this.elementDrop(e.target as Element, e.clientY));
+    this.hideDrop();
     this.dropTarget = null;
+    if (block) this.insertBlock(block, { el: target.el, mode: target.mode });
   }
 }

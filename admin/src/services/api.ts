@@ -1,3 +1,4 @@
+import type { PageStyles } from '../components/visual-editor/styleSchema';
 import type {
   AdminAccountStatus,
   AdminRole,
@@ -1429,10 +1430,10 @@ export const visualPagesApi = {
     const res = await apiFetch<{ data: VisualPageDocument }>(`/api/admin/visual-pages/${encodeURIComponent(slug)}`);
     return res.data;
   },
-  async saveDraft(slug: string, region: string, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { draftRegion: string }> {
+  async saveDraft(slug: string, region: string, styles: PageStyles, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { draftRegion: string }> {
     const res = await apiFetch<{ data: VisualPageSummary & { draftRegion: string } }>(
       `/api/admin/visual-pages/${encodeURIComponent(slug)}/draft`,
-      { method: 'PUT', body: JSON.stringify({ region, expectedUpdatedAt }) }
+      { method: 'PUT', body: JSON.stringify({ region, styles, expectedUpdatedAt }) }
     );
     return res.data;
   },
@@ -1442,15 +1443,23 @@ export const visualPagesApi = {
     });
     return res.data;
   },
-  async publish(slug: string, region: string, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { publishedRegion: string }> {
+  async publish(slug: string, region: string, styles: PageStyles, expectedUpdatedAt: string | null): Promise<VisualPageSummary & { publishedRegion: string }> {
     const res = await apiFetch<{ data: VisualPageSummary & { publishedRegion: string } }>(
       `/api/admin/visual-pages/${encodeURIComponent(slug)}/publish`,
-      { method: 'POST', body: JSON.stringify({ region, expectedUpdatedAt }) }
+      { method: 'POST', body: JSON.stringify({ region, styles, expectedUpdatedAt }) }
     );
     return res.data;
   },
-  async getVersion(slug: string, version: number): Promise<{ version: number; region: string; publishedAt: string; publishedBy: string }> {
-    const res = await apiFetch<{ data: { version: number; region: string; publishedAt: string; publishedBy: string } }>(
+  /** Opens the current unsaved state in a new tab (link valid for 30 minutes). */
+  async preview(slug: string, region: string, styles: PageStyles): Promise<{ url: string }> {
+    const res = await apiFetch<{ data: { url: string } }>(`/api/admin/visual-pages/${encodeURIComponent(slug)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ region, styles }),
+    });
+    return res.data;
+  },
+  async getVersion(slug: string, version: number): Promise<{ version: number; region: string; styles: PageStyles; publishedAt: string; publishedBy: string }> {
+    const res = await apiFetch<{ data: { version: number; region: string; styles: PageStyles; publishedAt: string; publishedBy: string } }>(
       `/api/admin/visual-pages/${encodeURIComponent(slug)}/history/${version}`
     );
     return res.data;
@@ -1722,5 +1731,35 @@ export const gatewayApi = {
       method: 'POST',
     });
     return res.data;
+  },
+};
+
+export interface SiteEnquiry {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  message: string;
+  page: string;
+  status: 'New' | 'Replied' | 'Closed';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+/** Messages sent through the website enquiry form (Styling Studio "Enquiry form" block). */
+export const siteEnquiriesApi = {
+  async list(): Promise<SiteEnquiry[]> {
+    const res = await apiFetch<{ data: SiteEnquiry[] }>('/api/admin/site-enquiries');
+    return res.data;
+  },
+  async setStatus(id: string, status: SiteEnquiry['status']): Promise<SiteEnquiry> {
+    const res = await apiFetch<{ data: SiteEnquiry }>(`/api/admin/site-enquiries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    return res.data;
+  },
+  async remove(id: string): Promise<void> {
+    await apiFetch(`/api/admin/site-enquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 };

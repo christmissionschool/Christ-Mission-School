@@ -1012,5 +1012,7 @@ export interface VisualPageDocument extends VisualPageSummary {
   after: string;
   originalRegion: string;
   draftRegion: string | null;
+  draftStyles: Record<string, Partial<Record<'desktop' | 'tablet' | 'mobile', Record<string, string>>>> | null;
   publishedRegion: string | null;
+  publishedStyles: Record<string, Partial<Record<'desktop' | 'tablet' | 'mobile', Record<string, string>>>> | null;
 }
