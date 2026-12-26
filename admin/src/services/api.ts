@@ -1733,3 +1733,33 @@ export const gatewayApi = {
     return res.data;
   },
 };
+
+export interface SiteEnquiry {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  message: string;
+  page: string;
+  status: 'New' | 'Replied' | 'Closed';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+/** Messages sent through the website enquiry form (Styling Studio "Enquiry form" block). */
+export const siteEnquiriesApi = {
+  async list(): Promise<SiteEnquiry[]> {
+    const res = await apiFetch<{ data: SiteEnquiry[] }>('/api/admin/site-enquiries');
+    return res.data;
+  },
+  async setStatus(id: string, status: SiteEnquiry['status']): Promise<SiteEnquiry> {
+    const res = await apiFetch<{ data: SiteEnquiry }>(`/api/admin/site-enquiries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    return res.data;
+  },
+  async remove(id: string): Promise<void> {
+    await apiFetch(`/api/admin/site-enquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+};

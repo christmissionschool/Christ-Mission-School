@@ -250,6 +250,14 @@ export class EditorFrame {
       s.setAttribute('data-vpe-sec', '');
       mark(s, String(i));
     });
+    // Enquiry forms: show sample fields in the editor (the real form is added by the site script)
+    this.doc.querySelectorAll('[data-vpe-top] [data-cms-form="enquiry"], [data-vpe-top][data-cms-form="enquiry"]').forEach((f) => {
+      if (f.querySelector(':scope > .vpe-mock')) return;
+      const m = this.doc.createElement('div');
+      m.className = 'vpe-mock';
+      m.innerHTML = '<div>Your name</div><div>Phone number</div><div>Email (optional)</div><div class="vpe-mock-area">Your message</div><div class="vpe-mock-btn">Send message</div>';
+      f.appendChild(m);
+    });
     this.cb.onLayers(this.sections.map((s) => this.layer(s, true)));
   }
 
@@ -276,7 +284,7 @@ export class EditorFrame {
       return s.length > n ? `${s.slice(0, n - 1)}…` : s;
     };
     if (el.matches(LOCKED_SELECTOR)) return 'Automatic list';
-    if (el.getAttribute('data-cms-form')) return 'Enquiry form (removed, hidden on the site)';
+    if (el.getAttribute('data-cms-form')) return 'Enquiry form';
     if (el.hasAttribute('data-cms-spacer')) return 'Spacer';
     if (tag === 'A' && /\bbtn\b/.test(el.className)) return `Button · ${clip(el.textContent || '', 24)}`;
     if (tag === 'IMG') return `Image${el.getAttribute('alt') ? ` · ${clip(el.getAttribute('alt') || '', 24)}` : ''}`;
