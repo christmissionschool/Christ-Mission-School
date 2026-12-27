@@ -733,6 +733,8 @@ export function StaffUsersPage() {
                       type="button"
                       onClick={() => setShowPass((s) => !s)}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      title={showPass ? 'Hide password' : 'Show password'}
                     >
                       {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
