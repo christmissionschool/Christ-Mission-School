@@ -1148,7 +1148,7 @@ export function PaymentGatewayConfigPage() {
                             aria-label={isTypedShown ? `Hide typed ${field.label}` : `Reveal typed ${field.label}`}
                             title={isTypedShown ? 'Hide typed value' : 'Show typed value'}
                           >
-                            {isTypedShown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            {isTypedShown ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                           </button>
                         )}
                       </div>
@@ -1244,7 +1244,7 @@ export function PaymentGatewayConfigPage() {
                             className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-700"
                             aria-label={showTypedWh ? 'Hide webhook secret' : 'Show webhook secret'}
                           >
-                            {showTypedWh ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            {showTypedWh ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                           </button>
                         </div>
                         <p className="mt-1 text-[10.5px] text-slate-500">
