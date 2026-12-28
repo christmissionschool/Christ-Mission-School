@@ -19,3 +19,6 @@ data/career-resumes/
 /data/
 admin/dist/
 vercel-public/
+
+# Local stand-in for the persistent disk (STORAGE_DIR)
+/storage/
